@@ -497,6 +497,9 @@ public final class MilestoneImportAll {
                     stats.updatedWorldFirsts(),
                     stats.skippedEntries()), false);
             return 1;
+        } catch (MilestoneExport.AnonymizedExportRejectedException e) {
+            return fail(source, ServerLang.tr(source,
+                    "message.itemmilestonelog.export_anonymized_reject_import", fileName));
         } catch (IllegalArgumentException e) {
             return fail(source, ServerLang.tr(source, "message.itemmilestonelog.import_invalid_format", fileName));
         } catch (IOException e) {

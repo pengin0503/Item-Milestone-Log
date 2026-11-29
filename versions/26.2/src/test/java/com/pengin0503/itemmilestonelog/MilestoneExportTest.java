@@ -572,6 +572,7 @@ class MilestoneExportTest {
                 pd,
                 data.worldFirsts(),
                 id -> knownNames.getOrDefault(id, ""),
+                Instant.parse("2026-11-24T00:15:30Z"),
                 ZoneId.of("Asia/Tokyo"));
 
         String expectedFile = MilestoneExport.sanitizePlayerCsvFileName(playerName, alice);
@@ -587,12 +588,12 @@ class MilestoneExportTest {
 
         String csv = new String(rawBytes, StandardCharsets.UTF_8);
         String expected = "\uFEFF"
-                + "player_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first\r\n"
+                + "player_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first,generated_at,timezone,preset_id\r\n"
                 + alice + ",\"'=Alice, \"\"A\"\"\",minecraft:diamond,1,\"'+Diamond \"\"Gem\"\"\",1200,0h 01m 00s,1,"
-                + nearMidnightEpoch + ",2026-11-24,true\r\n"
-                + alice + ",\"'=Alice, \"\"A\"\"\",removedmod:ancient_gem,1,,2400,0h 02m 00s,,,,false\r\n"
+                + nearMidnightEpoch + ",2026-11-24,true,2026-11-24 09:15:30 Asia/Tokyo,Asia/Tokyo,\r\n"
+                + alice + ",\"'=Alice, \"\"A\"\"\",removedmod:ancient_gem,1,,2400,0h 02m 00s,,,,false,2026-11-24 09:15:30 Asia/Tokyo,Asia/Tokyo,\r\n"
                 + alice + ",\"'=Alice, \"\"A\"\"\",minecraft:emerald,1,エメラルド,73220,1h 01m 01s,5,"
-                + nearMidnightEpoch + ",2026-11-24,false\r\n";
+                + nearMidnightEpoch + ",2026-11-24,false,2026-11-24 09:15:30 Asia/Tokyo,Asia/Tokyo,\r\n";
         assertEquals(expected, csv);
         assertFalse(csv.contains(",64,"));
     }
@@ -600,7 +601,8 @@ class MilestoneExportTest {
     @Test
     void exportsAllPlayersCsvSortedByNameThenPlayTicksAndHandlesEmptyData(@TempDir Path dir) throws Exception {
         MilestoneData empty = new MilestoneData();
-        String emptyRel = MilestoneExport.exportAllCsv(dir, empty, id -> "", ZoneId.of("UTC"));
+        String emptyRel = MilestoneExport.exportAllCsv(dir, empty, id -> "",
+                Instant.parse("2026-11-24T00:15:30Z"), ZoneId.of("UTC"));
         assertEquals("itemmilestonelog/exports/all-players.csv", emptyRel);
         Path allFile = dir.resolve("all-players.csv");
         assertTrue(Files.isRegularFile(allFile));
@@ -609,7 +611,7 @@ class MilestoneExportTest {
         assertEquals((byte) 0xBB, emptyBytes[1]);
         assertEquals((byte) 0xBF, emptyBytes[2]);
         assertEquals(
-                "\uFEFFplayer_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first\r\n",
+                "\uFEFFplayer_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first,generated_at,timezone,preset_id\r\n",
                 new String(emptyBytes, StandardCharsets.UTF_8));
 
         MilestoneData data = new MilestoneData();
@@ -647,16 +649,17 @@ class MilestoneExportTest {
                 "minecraft:diamond", "Diamond",
                 "minecraft:iron_ingot", "Iron Ingot"
         );
-        String rel = MilestoneExport.exportAllCsv(dir, data, id -> names.getOrDefault(id, ""), ZoneId.of("UTC"));
+        String rel = MilestoneExport.exportAllCsv(dir, data, id -> names.getOrDefault(id, ""),
+                Instant.parse("2026-11-24T00:15:30Z"), ZoneId.of("UTC"));
         assertEquals("itemmilestonelog/exports/all-players.csv", rel);
 
         String csv = Files.readString(allFile, StandardCharsets.UTF_8);
         String expected = "\uFEFF"
-                + "player_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first\r\n"
-                + aId + ",Alice,minecraft:diamond,1,Diamond,100,0h 00m 05s,1," + epoch + ",2026-11-24,true\r\n"
-                + aId + ",Alice,minecraft:iron_ingot,64,Iron Ingot,500,0h 00m 25s,3," + epoch + ",2026-11-24,false\r\n"
-                + bId + ",bob,minecraft:diamond,1,Diamond,300,0h 00m 15s,2," + epoch + ",2026-11-24,false\r\n"
-                + zId + ",zeta,minecraft:diamond,1,Diamond,200,0h 00m 10s,2," + epoch + ",2026-11-24,false\r\n";
+                + "player_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first,generated_at,timezone,preset_id\r\n"
+                + aId + ",Alice,minecraft:diamond,1,Diamond,100,0h 00m 05s,1," + epoch + ",2026-11-24,true,2026-11-24 00:15:30 UTC,UTC,\r\n"
+                + aId + ",Alice,minecraft:iron_ingot,64,Iron Ingot,500,0h 00m 25s,3," + epoch + ",2026-11-24,false,2026-11-24 00:15:30 UTC,UTC,\r\n"
+                + bId + ",bob,minecraft:diamond,1,Diamond,300,0h 00m 15s,2," + epoch + ",2026-11-24,false,2026-11-24 00:15:30 UTC,UTC,\r\n"
+                + zId + ",zeta,minecraft:diamond,1,Diamond,200,0h 00m 10s,2," + epoch + ",2026-11-24,false,2026-11-24 00:15:30 UTC,UTC,\r\n";
         assertEquals(expected, csv);
         assertFalse(csv.contains("AAA_NoRecords"));
     }
@@ -1190,11 +1193,15 @@ class MilestoneExportTest {
         Instant now = Instant.parse("2026-11-28T19:00:00Z");
         ZoneId zone = ZoneId.of("UTC");
 
-        String oldJson = MilestoneExport.exportAll(dir, data);
-        byte[] oldBytes = Files.readAllBytes(dir.resolve("all-players.json"));
-        String newJson = MilestoneExport.exportAll(dir, data, ExportOptions.DEFAULT, now, zone);
-        assertEquals(oldJson, newJson);
-        assertArrayEquals(oldBytes, Files.readAllBytes(dir.resolve("all-players.json")));
+        MilestoneExport.exportAll(dir, data);
+        JsonObject oldRoot = JsonParser.parseString(
+                Files.readString(dir.resolve("all-players.json"))).getAsJsonObject();
+        MilestoneExport.exportAll(dir, data, ExportOptions.DEFAULT, now, zone);
+        JsonObject newRoot = JsonParser.parseString(
+                Files.readString(dir.resolve("all-players.json"))).getAsJsonObject();
+        assertEquals(oldRoot.get("format"), newRoot.get("format"));
+        assertEquals(oldRoot.get("players"), newRoot.get("players"));
+        assertEquals(oldRoot.get("worldFirsts"), newRoot.get("worldFirsts"));
         assertFalse(Files.list(dir).anyMatch(p -> p.getFileName().toString().startsWith("snapshot-")));
     }
 
@@ -1229,4 +1236,110 @@ class MilestoneExportTest {
         assertEquals(1, MilestoneExport.writeAutoExportBatchFiles(dir, jsonName, "../invalid.html", "{}", "<html></html>"));
         assertTrue(Files.isRegularFile(dir.resolve(jsonName)), "a failed HTML writer must not remove the JSON file");
     }
+    @Test
+    void sinceFiltersRecordsAndWorldFirstsButBareKeepsUnknownEpoch(@TempDir Path dir) throws Exception {
+        UUID alice = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        Instant now = Instant.parse("2026-11-24T12:00:00Z");
+        long recent = now.toEpochMilli() - 2L * ExportOptions.DAY_MILLIS;
+        long old = now.toEpochMilli() - 10L * ExportOptions.DAY_MILLIS;
+        TargetKey diamond = TargetKey.of("minecraft:diamond");
+        TargetKey iron = TargetKey.of("minecraft:iron_ingot");
+        TargetKey emerald = TargetKey.of("minecraft:emerald");
+
+        MilestoneData data = new MilestoneData();
+        MilestoneData.PlayerData pd = data.player(alice);
+        pd.lastKnownName = "Alice";
+        pd.records.put(diamond, new MilestoneRecord(100, 3L, recent));
+        pd.records.put(iron, new MilestoneRecord(200, 1L, old));
+        pd.records.put(emerald, new MilestoneRecord(300, MilestoneRecord.UNKNOWN_DAY,
+                MilestoneRecord.UNKNOWN_EPOCH));
+        data.recordWorldFirstIfAbsent(diamond, alice, "Alice", pd.records.get(diamond));
+        data.recordWorldFirstIfAbsent(iron, alice, "Alice", pd.records.get(iron));
+
+        ZoneId utc = ZoneId.of("UTC");
+        MilestoneExport.exportAll(dir, data, ExportOptions.DEFAULT, now, utc);
+        JsonObject bare = JsonParser.parseString(
+                Files.readString(dir.resolve("all-players.json"))).getAsJsonObject();
+        JsonObject bareRecords = bare.getAsJsonArray("players").get(0).getAsJsonObject()
+                .getAsJsonObject("records");
+        assertEquals(3, bareRecords.size(), "bare export keeps legacy unknown-epoch records");
+        assertEquals(2, bare.getAsJsonArray("worldFirsts").size());
+
+        String rel = MilestoneExport.exportAll(dir, data,
+                ExportOptions.DEFAULT.withSinceDays(7), now, ZoneId.of("Asia/Tokyo"));
+        assertEquals("itemmilestonelog/exports/all-players.json", rel);
+        JsonObject filtered = JsonParser.parseString(
+                Files.readString(dir.resolve("all-players.json"))).getAsJsonObject();
+        JsonObject records = filtered.getAsJsonArray("players").get(0).getAsJsonObject()
+                .getAsJsonObject("records");
+        assertEquals(1, records.size());
+        assertTrue(records.has(diamond.toEncodedString()));
+        assertFalse(records.has(iron.toEncodedString()));
+        assertFalse(records.has(emerald.toEncodedString()));
+        assertEquals(1, filtered.getAsJsonArray("worldFirsts").size());
+        assertEquals(diamond.toEncodedString(),
+                filtered.getAsJsonArray("worldFirsts").get(0).getAsJsonObject().get("key").getAsString());
+
+        assertEquals("2026-11-24 21:00:00 Asia/Tokyo", filtered.get("generated_at").getAsString());
+        assertEquals("Asia/Tokyo", filtered.get("timezone").getAsString());
+        assertEquals("", filtered.get("preset_id").getAsString());
+        assertEquals(1, filtered.get("format").getAsInt());
+    }
+
+    @Test
+    void anonymizedExportHashesIdentitiesAndIsRejectedByImport(@TempDir Path dir) throws Exception {
+        UUID alice = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        Instant now = Instant.parse("2026-11-24T12:00:00Z");
+        ZoneId utc = ZoneId.of("UTC");
+        TargetKey diamond = TargetKey.of("minecraft:diamond");
+        MilestoneData data = new MilestoneData();
+        MilestoneData.PlayerData pd = data.player(alice);
+        pd.lastKnownName = "AliceSecret";
+        pd.records.put(diamond, new MilestoneRecord(100, 3L, now.toEpochMilli()));
+        data.recordWorldFirstIfAbsent(diamond, alice, "AliceSecret", pd.records.get(diamond));
+        ExportOptions anonymous = ExportOptions.DEFAULT.withAnonymized(true);
+
+        String rel = MilestoneExport.exportPlayer(dir, alice, "AliceSecret", pd, anonymous, now, utc);
+        assertFalse(rel.contains("AliceSecret"));
+        assertFalse(rel.contains(alice.toString()));
+        Path file = dir.resolve(rel.substring(rel.lastIndexOf('/') + 1));
+        String json = Files.readString(file);
+        assertFalse(json.contains("AliceSecret"));
+        assertFalse(json.contains(alice.toString()));
+        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+        assertEquals(ExportOptions.anonymizedUuid(alice),
+                root.getAsJsonObject("player").get("uuid").getAsString());
+        assertEquals("anonymous", root.getAsJsonObject("player").get("name").getAsString());
+        MilestoneExport.exportAll(dir, data, anonymous, now, utc);
+        JsonObject all = JsonParser.parseString(
+                Files.readString(dir.resolve("all-players.json"))).getAsJsonObject();
+        JsonObject anonFirst = all.getAsJsonArray("worldFirsts").get(0).getAsJsonObject();
+        assertEquals(ExportOptions.anonymizedUuid(alice), anonFirst.get("uuid").getAsString());
+        assertEquals("anonymous", anonFirst.get("name").getAsString());
+        assertTrue(root.get(ExportOptions.ANONYMIZED_MARKER).getAsBoolean());
+        assertEquals(1, root.get("format").getAsInt());
+        assertTrue(root.has("generated_at"));
+        assertTrue(root.has("timezone"));
+        assertTrue(root.has("preset_id"));
+        assertThrows(MilestoneExport.AnonymizedExportRejectedException.class,
+                () -> MilestoneExport.parseSinglePlayerExport(file));
+
+        MilestoneExport.exportPlayerCsv(dir, alice, "AliceSecret", pd, data.worldFirsts(),
+                id -> "", anonymous, now, utc);
+        Path csvFile = dir.resolve(ExportOptions.anonymizedFileBase(alice) + ".csv");
+        String csv = Files.readString(csvFile);
+        assertFalse(csv.contains("AliceSecret"));
+        assertFalse(csv.contains(alice.toString()));
+        assertTrue(csv.contains(ExportOptions.anonymizedUuid(alice)));
+        assertTrue(csv.startsWith("\uFEFF" + CsvExportRenderer.HEADER_LINE + "\r\n"));
+
+        String normalRel = MilestoneExport.exportPlayer(dir, alice, "AliceSecret", pd);
+        Path normal = dir.resolve(normalRel.substring(normalRel.lastIndexOf('/') + 1));
+        assertEquals(alice, MilestoneExport.parseSinglePlayerExport(normal).ownerUuid());
+        JsonObject normalRoot = JsonParser.parseString(Files.readString(normal)).getAsJsonObject();
+        assertFalse(normalRoot.has(ExportOptions.ANONYMIZED_MARKER));
+        assertEquals(alice.toString(), normalRoot.getAsJsonObject("player").get("uuid").getAsString());
+        assertEquals("AliceSecret", normalRoot.getAsJsonObject("player").get("name").getAsString());
+    }
+
 }

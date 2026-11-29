@@ -57,6 +57,13 @@ public final class MilestoneExport {
             Map<TargetKey, MilestoneRecord> records) {
     }
 
+    /** Import of an anonymized file is rejected with a dedicated, localized reason (D-150-292). */
+    public static final class AnonymizedExportRejectedException extends IllegalArgumentException {
+        public AnonymizedExportRejectedException() {
+            super("anonymized export cannot be imported");
+        }
+    }
+
     @FunctionalInterface
     private interface WriterTask {
         void write(Writer writer) throws IOException;
@@ -404,17 +411,17 @@ public final class MilestoneExport {
         return pruned;
     }
 
-    private static JsonObject buildAllPlayersObject(List<PlayerExportSnapshot> snapshots,
-                                                    Map<TargetKey, WorldFirstRecord> worldFirsts) {
-        JsonObject root = new JsonObject();
-        root.addProperty("format", FORMAT_VERSION);
-        JsonArray playersArr = new JsonArray();
-        for (PlayerExportSnapshot snapshot : snapshots) {
-            playersArr.add(buildPlayerObject(snapshot));
+    /**
+     * Config is unavailable in plain unit tests; production always uses the configured zone.
+     * Keeping this seam local avoids blocking export work on config initialization.
+     */
+    private static ZoneId displayZone() {
+        try {
+            ZoneId zone = Config.displayTimeZone();
+            return zone != null ? zone : ZoneId.of("UTC");
+        } catch (IllegalStateException | UnsupportedOperationException e) {
+            return ZoneId.of("UTC");
         }
-        root.add("players", playersArr);
-        root.add("worldFirsts", buildWorldFirstsArray(worldFirsts));
-        return root;
     }
 
     private static void warnAutoExport(Exception e) {
@@ -484,7 +491,7 @@ public final class MilestoneExport {
             Path dir = exportsDir(server);
             MilestoneData data = MilestoneData.get(server);
             Instant now = Instant.now();
-            ZoneId zone = Config.displayTimeZone();
+            ZoneId zone = displayZone();
             // Snapshot collection stays on the server thread (MilestoneData is server-thread confined).
             List<PlayerExportSnapshot> snapshots = collectAllPlayerSnapshots(data);
             Map<TargetKey, WorldFirstRecord> worldFirsts = new LinkedHashMap<>(data.worldFirsts());
@@ -492,8 +499,9 @@ public final class MilestoneExport {
             Function<String, String> resolver = MilestoneExport::resolveItemDisplayName;
             String jsonName = resolveSnapshotFileName(dir, "all-players.json", now, zone);
             String htmlName = resolveSnapshotFileName(dir, HtmlExportRenderer.ALL_PLAYERS_HTML_FILE, now, zone);
-            String json = GSON.toJson(buildAllPlayersObject(snapshots, worldFirsts));
-            String html = renderAllPlayersHtml(snapshots, defaultTargets, worldFirsts, resolver, now, zone);
+            String json = GSON.toJson(buildAllPlayersObject(snapshots, worldFirsts, ExportOptions.DEFAULT, now, zone));
+            String html = renderAllPlayersHtml(snapshots, defaultTargets, worldFirsts, resolver,
+                    ExportOptions.DEFAULT, now, zone);
 
             Runnable batch = () -> writeAutoExportBatchFiles(dir, jsonName, htmlName, json, html);
             if (!MilestoneIo.submit(MilestoneIoLogic.TaskKind.EXPORT, batch)) {
@@ -526,67 +534,159 @@ public final class MilestoneExport {
     }
 
     public static String exportPlayer(Path dir, UUID uuid, String playerName, MilestoneData.PlayerData pd) throws IOException {
-        Files.createDirectories(dir);
-        String fileName = sanitizePlayerFileName(playerName, uuid);
-        Path target = dir.resolve(fileName).normalize();
-        if (!target.getParent().equals(dir.normalize())) {
-            throw new IOException("Invalid export target path");
-        }
-
-        PlayerExportSnapshot snapshot = collectPlayerSnapshot(uuid, playerName, pd);
-        JsonObject root = buildPlayerObject(snapshot);
-        root.addProperty("format", FORMAT_VERSION);
-        writeJsonAtomically(dir, fileName, target, root);
-        return ItemMilestoneLog.MOD_ID + "/exports/" + fileName;
+        return exportPlayer(dir, uuid, playerName, pd,
+                ExportOptions.DEFAULT, Instant.now(), displayZone());
     }
 
     /** Export entry point used by commands that carry {@link ExportOptions}. */
     public static String exportPlayer(Path dir, UUID uuid, String playerName, MilestoneData.PlayerData pd,
                                       ExportOptions options, Instant now, ZoneId zone) throws IOException {
-        if (!options.snapshot()) {
-            return exportPlayer(dir, uuid, playerName, pd);
-        }
-        String fileName = resolveSnapshotFileName(dir, sanitizePlayerFileName(playerName, uuid), now, zone);
-        PlayerExportSnapshot snapshot = collectPlayerSnapshot(uuid, playerName, pd);
-        JsonObject root = buildPlayerObject(snapshot);
+        String canonical = options.anonymized()
+                ? ExportOptions.anonymizedFileBase(uuid) + ".json"
+                : sanitizePlayerFileName(playerName, uuid);
+        String fileName = options.snapshot() ? resolveSnapshotFileName(dir, canonical, now, zone) : canonical;
+        PlayerExportSnapshot snapshot = filterSnapshot(
+                collectPlayerSnapshot(uuid, playerName, pd), ExportOptions.cutoffMillis(options, now));
+        JsonObject root = buildPlayerRoot(snapshot, options, now, zone);
         root.addProperty("format", FORMAT_VERSION);
-        writeExportContent(dir, fileName, GSON.toJson(root), options);
+        writeRendered(dir, fileName, GSON.toJson(root), options);
         return relativePath(fileName);
     }
 
-    public static String exportAll(Path dir, MilestoneData data) throws IOException {
-        Files.createDirectories(dir);
-        String fileName = "all-players.json";
-        Path target = dir.resolve(fileName).normalize();
-
-        JsonObject root = new JsonObject();
-        root.addProperty("format", FORMAT_VERSION);
-        JsonArray playersArr = new JsonArray();
-        for (PlayerExportSnapshot snapshot : collectAllPlayerSnapshots(data)) {
-            playersArr.add(buildPlayerObject(snapshot));
+    private static void writeRendered(Path dir, String fileName, String content, ExportOptions options)
+            throws IOException {
+        if (options.snapshot()) {
+            writeExportContent(dir, fileName, content, options);
+        } else {
+            // Historic manual exports keep their synchronous, atomic single-file contract.
+            writeText(dir, fileName, content);
         }
-        root.add("players", playersArr);
-        root.add("worldFirsts", buildWorldFirstsArray(data.worldFirsts()));
+    }
 
-        writeJsonAtomically(dir, fileName, target, root);
-        return ItemMilestoneLog.MOD_ID + "/exports/" + fileName;
+    public static String exportAll(Path dir, MilestoneData data) throws IOException {
+        return exportAll(dir, data, ExportOptions.DEFAULT, Instant.now(), displayZone());
     }
 
     /** Export-all entry point used by commands that carry {@link ExportOptions}. */
     public static String exportAll(Path dir, MilestoneData data, ExportOptions options,
                                    Instant now, ZoneId zone) throws IOException {
-        if (!options.snapshot()) {
-            return exportAll(dir, data);
-        }
-        String fileName = resolveSnapshotFileName(dir, "all-players.json", now, zone);
-        JsonObject root = buildAllPlayersObject(collectAllPlayerSnapshots(data), data.worldFirsts());
-        writeExportContent(dir, fileName, GSON.toJson(root), options);
+        String canonical = "all-players.json";
+        String fileName = options.snapshot() ? resolveSnapshotFileName(dir, canonical, now, zone) : canonical;
+        JsonObject root = buildAllPlayersObject(collectAllPlayerSnapshots(data), data.worldFirsts(),
+                options, now, zone);
+        writeRendered(dir, fileName, GSON.toJson(root), options);
         return relativePath(fileName);
     }
 
-    private static JsonArray buildWorldFirstsArray(Map<TargetKey, WorldFirstRecord> worldFirsts) {
-        JsonArray arr = new JsonArray();
+    // ------------------------------------------- PR-2: shared window / anonymization seam
+
+    /** Applies the shared cut-off before any writer (or anonymizer) sees a record (§1.2-2/4). */
+    private static PlayerExportSnapshot filterSnapshot(PlayerExportSnapshot snapshot, long cutoff) {
+        if (cutoff == ExportOptions.NO_CUTOFF) {
+            return snapshot;
+        }
+        return new PlayerExportSnapshot(snapshot.uuid(), snapshot.playerName(), snapshot.personalTargets(),
+                recordsInWindow(snapshot.records(), cutoff));
+    }
+
+    /**
+     * Command-side feedback helper: true when at least one record survives the shared window.
+     * Uses the same cut-off and filter as every writer, so "no records" messages cannot disagree
+     * with the exported file (F-150-91).
+     */
+    public static boolean hasRowsInWindow(PlayerExportSnapshot snapshot, ExportOptions options, Instant now) {
+        long cutoff = ExportOptions.cutoffMillis(options, now);
+        return !filterSnapshot(snapshot, cutoff).records().isEmpty();
+    }
+
+    public static boolean hasRowsInWindow(List<PlayerExportSnapshot> snapshots, ExportOptions options, Instant now) {
+        long cutoff = ExportOptions.cutoffMillis(options, now);
+        for (PlayerExportSnapshot snapshot : snapshots) {
+            if (!filterSnapshot(snapshot, cutoff).records().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Map<TargetKey, MilestoneRecord> recordsInWindow(
+            Map<TargetKey, MilestoneRecord> records, long cutoff) {
+        if (cutoff == ExportOptions.NO_CUTOFF) {
+            return records;
+        }
+        Map<TargetKey, MilestoneRecord> kept = new LinkedHashMap<>();
+        for (Map.Entry<TargetKey, MilestoneRecord> entry : records.entrySet()) {
+            MilestoneRecord rec = entry.getValue();
+            if (rec != null && ExportOptions.inWindow(rec.epochMillis(), rec.day(), cutoff)) {
+                kept.put(entry.getKey(), rec);
+            }
+        }
+        return kept;
+    }
+
+    private static Map<TargetKey, WorldFirstRecord> worldFirstsInWindow(
+            Map<TargetKey, WorldFirstRecord> worldFirsts, long cutoff) {
+        if (cutoff == ExportOptions.NO_CUTOFF) {
+            return worldFirsts;
+        }
+        Map<TargetKey, WorldFirstRecord> kept = new LinkedHashMap<>();
         for (Map.Entry<TargetKey, WorldFirstRecord> entry : worldFirsts.entrySet()) {
+            WorldFirstRecord wf = entry.getValue();
+            if (wf != null && ExportOptions.inWindow(wf.epochMillis(), wf.day(), cutoff)) {
+                kept.put(entry.getKey(), wf);
+            }
+        }
+        return kept;
+    }
+
+    private static String outputUuid(UUID uuid, ExportOptions options) {
+        return options.anonymized() ? ExportOptions.anonymizedUuid(uuid) : String.valueOf(uuid);
+    }
+
+    private static String outputName(String name, ExportOptions options) {
+        return options.anonymized()
+                ? ExportOptions.anonymizedName()
+                : (name != null ? name : "");
+    }
+
+    private static boolean isWorldFirstFor(PlayerExportSnapshot snapshot, WorldFirstRecord wf,
+                                           ExportOptions options) {
+        if (wf == null || snapshot == null) {
+            return false;
+        }
+        return outputUuid(snapshot.uuid(), options).equals(outputUuid(wf.playerUuid(), options));
+    }
+
+    /** F-150-93: append the analysis fields at the JSON root, never {@code schemaVersion}. */
+    private static void addMetaFields(JsonObject root, Instant now, ZoneId zone) {
+        root.addProperty("generated_at", ExportOptions.generatedAt(now, zone));
+        root.addProperty("timezone", ExportOptions.timeZoneId(zone));
+        root.addProperty("preset_id", "");
+    }
+
+    private static JsonObject buildAllPlayersObject(List<PlayerExportSnapshot> snapshots,
+                                                    Map<TargetKey, WorldFirstRecord> worldFirsts,
+                                                    ExportOptions options, Instant now, ZoneId zone) {
+        long cutoff = ExportOptions.cutoffMillis(options, now);
+        JsonObject root = new JsonObject();
+        root.addProperty("format", FORMAT_VERSION);
+        JsonArray playersArr = new JsonArray();
+        for (PlayerExportSnapshot raw : snapshots) {
+            playersArr.add(buildPlayerObject(filterSnapshot(raw, cutoff), options));
+        }
+        root.add("players", playersArr);
+        root.add("worldFirsts", buildWorldFirstsArray(worldFirsts, options, cutoff));
+        if (options.anonymized()) {
+            root.addProperty(ExportOptions.ANONYMIZED_MARKER, true);
+        }
+        addMetaFields(root, now, zone);
+        return root;
+    }
+
+    private static JsonArray buildWorldFirstsArray(Map<TargetKey, WorldFirstRecord> worldFirsts,
+                                                   ExportOptions options, long cutoff) {
+        JsonArray arr = new JsonArray();
+        for (Map.Entry<TargetKey, WorldFirstRecord> entry : worldFirstsInWindow(worldFirsts, cutoff).entrySet()) {
             TargetKey key = entry.getKey();
             WorldFirstRecord wf = entry.getValue();
             if (key == null || wf == null) {
@@ -594,8 +694,8 @@ public final class MilestoneExport {
             }
             JsonObject obj = new JsonObject();
             obj.addProperty("key", key.toEncodedString());
-            obj.addProperty("uuid", wf.playerUuid().toString());
-            obj.addProperty("name", wf.playerName() != null ? wf.playerName() : "");
+            obj.addProperty("uuid", outputUuid(wf.playerUuid(), options));
+            obj.addProperty("name", outputName(wf.playerName(), options));
             obj.addProperty("ticks", wf.playTicks());
             obj.addProperty("day", wf.day());
             obj.addProperty("epoch", wf.epochMillis());
@@ -604,11 +704,21 @@ public final class MilestoneExport {
         return arr;
     }
 
-    private static JsonObject buildPlayerObject(PlayerExportSnapshot snapshot) {
+    private static JsonObject buildPlayerRoot(PlayerExportSnapshot snapshot, ExportOptions options,
+                                              Instant now, ZoneId zone) {
+        JsonObject root = buildPlayerObject(snapshot, options);
+        if (options.anonymized()) {
+            root.addProperty(ExportOptions.ANONYMIZED_MARKER, true);
+        }
+        addMetaFields(root, now, zone);
+        return root;
+    }
+
+    private static JsonObject buildPlayerObject(PlayerExportSnapshot snapshot, ExportOptions options) {
         JsonObject root = new JsonObject();
         JsonObject playerObj = new JsonObject();
-        playerObj.addProperty("uuid", snapshot.uuid().toString());
-        playerObj.addProperty("name", snapshot.playerName());
+        playerObj.addProperty("uuid", outputUuid(snapshot.uuid(), options));
+        playerObj.addProperty("name", outputName(snapshot.playerName(), options));
         root.add("player", playerObj);
 
         JsonArray targetsArr = new JsonArray();
@@ -649,17 +759,8 @@ public final class MilestoneExport {
             @Nullable String playerName,
             @Nullable MilestoneData.PlayerData pd,
             @Nullable MilestoneData data) throws IOException {
-        Map<TargetKey, WorldFirstRecord> worldFirsts = data != null ? data.worldFirsts() : Map.of();
-        return exportPlayerHtml(
-                dir,
-                uuid,
-                playerName,
-                pd,
-                Tracker.defaultTargets(),
-                worldFirsts,
-                MilestoneExport::resolveItemDisplayName,
-                Instant.now(),
-                Config.displayTimeZone());
+        return exportPlayerHtml(dir, uuid, playerName, pd, data,
+                ExportOptions.DEFAULT, Instant.now(), displayZone());
     }
 
     /** HTML entry point used by commands that carry {@link ExportOptions}. */
@@ -672,16 +773,19 @@ public final class MilestoneExport {
             ExportOptions options,
             Instant generatedAt,
             ZoneId zone) throws IOException {
-        if (!options.snapshot()) {
-            return exportPlayerHtml(dir, uuid, playerName, pd, data);
-        }
-        String fileName = resolveSnapshotFileName(dir, sanitizePlayerHtmlFileName(playerName, uuid),
-                generatedAt, zone);
+        String canonical = options.anonymized()
+                ? ExportOptions.anonymizedFileBase(uuid) + ".html"
+                : sanitizePlayerHtmlFileName(playerName, uuid);
+        String fileName = options.snapshot()
+                ? resolveSnapshotFileName(dir, canonical, generatedAt, zone)
+                : canonical;
         Map<TargetKey, WorldFirstRecord> worldFirsts = data != null ? data.worldFirsts() : Map.of();
-        PlayerExportSnapshot snapshot = collectPlayerSnapshot(uuid, playerName, pd);
-        String html = renderPlayerHtml(snapshot, Tracker.defaultTargets(), worldFirsts,
-                MilestoneExport::resolveItemDisplayName, generatedAt, zone);
-        writeExportContent(dir, fileName, html, options);
+        PlayerExportSnapshot snapshot = filterSnapshot(collectPlayerSnapshot(uuid, playerName, pd),
+                ExportOptions.cutoffMillis(options, generatedAt));
+        String html = renderPlayerHtml(snapshot, Tracker.defaultTargets(),
+                worldFirstsInWindow(worldFirsts, ExportOptions.cutoffMillis(options, generatedAt)),
+                MilestoneExport::resolveItemDisplayName, options, generatedAt, zone);
+        writeRendered(dir, fileName, html, options);
         return relativePath(fileName);
     }
 
@@ -695,41 +799,57 @@ public final class MilestoneExport {
             Function<String, String> itemNameResolver,
             Instant generatedAt,
             ZoneId zone) throws IOException {
+        return exportPlayerHtml(dir, uuid, playerName, pd, defaultTargets, worldFirsts,
+                itemNameResolver, ExportOptions.DEFAULT, generatedAt, zone);
+    }
+
+    static String exportPlayerHtml(
+            Path dir,
+            UUID uuid,
+            @Nullable String playerName,
+            @Nullable MilestoneData.PlayerData pd,
+            Set<TargetKey> defaultTargets,
+            Map<TargetKey, WorldFirstRecord> worldFirsts,
+            Function<String, String> itemNameResolver,
+            ExportOptions options,
+            Instant generatedAt,
+            ZoneId zone) throws IOException {
         Files.createDirectories(dir);
-        String fileName = sanitizePlayerHtmlFileName(playerName, uuid);
+        String canonical = options.anonymized()
+                ? ExportOptions.anonymizedFileBase(uuid) + ".html"
+                : sanitizePlayerHtmlFileName(playerName, uuid);
+        String fileName = options.snapshot()
+                ? resolveSnapshotFileName(dir, canonical, generatedAt, zone)
+                : canonical;
         Path target = dir.resolve(fileName).normalize();
         if (!target.getParent().equals(dir.normalize())) {
             throw new IOException("Invalid export target path");
         }
-
-        PlayerExportSnapshot snapshot = collectPlayerSnapshot(uuid, playerName, pd);
-        String html = renderPlayerHtml(snapshot, defaultTargets, worldFirsts, itemNameResolver, generatedAt, zone);
+        long cutoff = ExportOptions.cutoffMillis(options, generatedAt);
+        PlayerExportSnapshot snapshot = filterSnapshot(collectPlayerSnapshot(uuid, playerName, pd), cutoff);
+        String html = renderPlayerHtml(snapshot, defaultTargets, worldFirstsInWindow(worldFirsts, cutoff),
+                itemNameResolver, options, generatedAt, zone);
         writeTextAtomically(dir, fileName, target, html);
         return ItemMilestoneLog.MOD_ID + "/exports/" + fileName;
     }
 
     public static String exportAllHtml(Path dir, MilestoneData data) throws IOException {
-        return exportAllHtml(
-                dir,
-                data,
-                Tracker.defaultTargets(),
-                MilestoneExport::resolveItemDisplayName,
-                Instant.now(),
-                Config.displayTimeZone());
+        return exportAllHtml(dir, data,
+                ExportOptions.DEFAULT, Instant.now(), displayZone());
     }
 
     /** HTML all-players entry point used by commands that carry {@link ExportOptions}. */
     public static String exportAllHtml(Path dir, MilestoneData data, ExportOptions options,
                                        Instant generatedAt, ZoneId zone) throws IOException {
-        if (!options.snapshot()) {
-            return exportAllHtml(dir, data);
-        }
-        String fileName = resolveSnapshotFileName(dir, HtmlExportRenderer.ALL_PLAYERS_HTML_FILE,
-                generatedAt, zone);
-        List<PlayerExportSnapshot> snapshots = collectAllPlayerSnapshots(data);
-        String html = renderAllPlayersHtml(snapshots, Tracker.defaultTargets(), data.worldFirsts(),
-                MilestoneExport::resolveItemDisplayName, generatedAt, zone);
-        writeExportContent(dir, fileName, html, options);
+        String canonical = HtmlExportRenderer.ALL_PLAYERS_HTML_FILE;
+        String fileName = options.snapshot()
+                ? resolveSnapshotFileName(dir, canonical, generatedAt, zone)
+                : canonical;
+        long cutoff = ExportOptions.cutoffMillis(options, generatedAt);
+        String html = renderAllPlayersHtml(collectAllPlayerSnapshots(data), Tracker.defaultTargets(),
+                worldFirstsInWindow(data.worldFirsts(), cutoff),
+                MilestoneExport::resolveItemDisplayName, options, generatedAt, zone);
+        writeRendered(dir, fileName, html, options);
         return relativePath(fileName);
     }
 
@@ -743,9 +863,8 @@ public final class MilestoneExport {
         Files.createDirectories(dir);
         String fileName = HtmlExportRenderer.ALL_PLAYERS_HTML_FILE;
         Path target = dir.resolve(fileName).normalize();
-
-        List<PlayerExportSnapshot> snapshots = collectAllPlayerSnapshots(data);
-        String html = renderAllPlayersHtml(snapshots, defaultTargets, data.worldFirsts(), itemNameResolver, generatedAt, zone);
+        String html = renderAllPlayersHtml(collectAllPlayerSnapshots(data), defaultTargets, data.worldFirsts(),
+                itemNameResolver, ExportOptions.DEFAULT, generatedAt, zone);
         writeTextAtomically(dir, fileName, target, html);
         return ItemMilestoneLog.MOD_ID + "/exports/" + fileName;
     }
@@ -755,10 +874,11 @@ public final class MilestoneExport {
             Set<TargetKey> defaultTargets,
             Map<TargetKey, WorldFirstRecord> worldFirsts,
             Function<String, String> itemNameResolver,
+            ExportOptions options,
             Instant generatedAt,
             ZoneId zone) {
         HtmlExportRenderer.PlayerReport report =
-                toHtmlPlayerReport(snapshot, defaultTargets, worldFirsts, itemNameResolver, zone);
+                toHtmlPlayerReport(snapshot, defaultTargets, worldFirsts, itemNameResolver, options, zone);
         return HtmlExportRenderer.renderSinglePlayer(report, generatedAt, zone);
     }
 
@@ -767,27 +887,32 @@ public final class MilestoneExport {
             Set<TargetKey> defaultTargets,
             Map<TargetKey, WorldFirstRecord> worldFirsts,
             Function<String, String> itemNameResolver,
+            ExportOptions options,
             Instant generatedAt,
             ZoneId zone) {
         List<PlayerExportSnapshot> sorted = new ArrayList<>(snapshots);
         sorted.sort((a, b) -> {
-            String na = displayNameForSnapshot(a);
-            String nb = displayNameForSnapshot(b);
+            String na = displayNameForSnapshot(a, options);
+            String nb = displayNameForSnapshot(b, options);
             int c = String.CASE_INSENSITIVE_ORDER.compare(na, nb);
             if (c != 0) {
                 return c;
             }
             c = na.compareTo(nb);
-            return c != 0 ? c : a.uuid().compareTo(b.uuid());
+            return c != 0 ? c : outputUuid(a.uuid(), options).compareTo(outputUuid(b.uuid(), options));
         });
         List<HtmlExportRenderer.PlayerReport> reports = new ArrayList<>(sorted.size());
         for (PlayerExportSnapshot snapshot : sorted) {
-            reports.add(toHtmlPlayerReport(snapshot, defaultTargets, worldFirsts, itemNameResolver, zone));
+            reports.add(toHtmlPlayerReport(snapshot, defaultTargets, worldFirsts,
+                    itemNameResolver, options, zone));
         }
         return HtmlExportRenderer.renderAllPlayers(reports, generatedAt, zone);
     }
 
-    private static String displayNameForSnapshot(PlayerExportSnapshot snapshot) {
+    private static String displayNameForSnapshot(PlayerExportSnapshot snapshot, ExportOptions options) {
+        if (options.anonymized()) {
+            return ExportOptions.anonymizedName();
+        }
         return !snapshot.playerName().isBlank() ? snapshot.playerName() : snapshot.uuid().toString();
     }
 
@@ -796,8 +921,9 @@ public final class MilestoneExport {
             Set<TargetKey> defaultTargets,
             @Nullable Map<TargetKey, WorldFirstRecord> worldFirsts,
             @Nullable Function<String, String> itemNameResolver,
+            ExportOptions options,
             ZoneId zone) {
-        String displayName = displayNameForSnapshot(snapshot);
+        String displayName = displayNameForSnapshot(snapshot, options);
         HtmlExportRenderer.CompletionSummary completion = HtmlExportRenderer.computeCompletion(
                 snapshot.personalTargets(), defaultTargets, snapshot.records().keySet());
 
@@ -814,11 +940,14 @@ public final class MilestoneExport {
             String dayText = rec.hasDay() ? ("Day " + (rec.day() + 1L)) : "";
             String dateText = rec.hasEpoch() ? Playtime.formatDate(rec.epochMillis(), zone) : "";
             WorldFirstRecord wf = worldFirsts != null ? worldFirsts.get(key) : null;
-            boolean isWorldFirst = wf != null && snapshot.uuid().equals(wf.playerUuid());
             rows.add(new HtmlExportRenderer.RecordRow(
-                    itemName, key.itemId(), key.count(), playtime, dayText, dateText, isWorldFirst));
+                    itemName, key.itemId(), key.count(), playtime, dayText, dateText,
+                    isWorldFirstFor(snapshot, wf, options)));
         }
-        return new HtmlExportRenderer.PlayerReport(snapshot.uuid(), displayName, completion, rows);
+        UUID uuid = options.anonymized()
+                ? UUID.fromString(ExportOptions.anonymizedUuid(snapshot.uuid()))
+                : snapshot.uuid();
+        return new HtmlExportRenderer.PlayerReport(uuid, displayName, completion, rows);
     }
 
     private static String resolveItemDisplayName(String itemId) {
@@ -838,15 +967,8 @@ public final class MilestoneExport {
             @Nullable String playerName,
             @Nullable MilestoneData.PlayerData pd,
             @Nullable MilestoneData data) throws IOException {
-        Map<TargetKey, WorldFirstRecord> worldFirsts = data != null ? data.worldFirsts() : Map.of();
-        return exportPlayerCsv(
-                dir,
-                uuid,
-                playerName,
-                pd,
-                worldFirsts,
-                MilestoneExport::resolveItemDisplayName,
-                Config.displayTimeZone());
+        return exportPlayerCsv(dir, uuid, playerName, pd, data,
+                ExportOptions.DEFAULT, Instant.now(), displayZone());
     }
 
     /** CSV entry point used by commands that carry {@link ExportOptions}. */
@@ -857,17 +979,31 @@ public final class MilestoneExport {
             @Nullable MilestoneData.PlayerData pd,
             @Nullable MilestoneData data,
             ExportOptions options,
+            Instant generatedAt,
             ZoneId zone) throws IOException {
-        if (!options.snapshot()) {
-            return exportPlayerCsv(dir, uuid, playerName, pd, data);
-        }
-        String fileName = resolveSnapshotFileName(dir, sanitizePlayerCsvFileName(playerName, uuid),
-                Instant.now(), zone);
+        String canonical = options.anonymized()
+                ? ExportOptions.anonymizedFileBase(uuid) + ".csv"
+                : sanitizePlayerCsvFileName(playerName, uuid);
+        String fileName = options.snapshot()
+                ? resolveSnapshotFileName(dir, canonical, generatedAt, zone)
+                : canonical;
         Map<TargetKey, WorldFirstRecord> worldFirsts = data != null ? data.worldFirsts() : Map.of();
-        PlayerExportSnapshot snapshot = collectPlayerSnapshot(uuid, playerName, pd);
-        String csv = renderPlayerCsv(snapshot, worldFirsts, MilestoneExport::resolveItemDisplayName, zone);
-        writeExportContent(dir, fileName, csv, options);
+        String csv = renderPlayerCsv(collectPlayerSnapshot(uuid, playerName, pd), worldFirsts,
+                MilestoneExport::resolveItemDisplayName, options, generatedAt, zone);
+        writeRendered(dir, fileName, csv, options);
         return relativePath(fileName);
+    }
+
+    public static String exportPlayerCsv(
+            Path dir,
+            UUID uuid,
+            @Nullable String playerName,
+            @Nullable MilestoneData.PlayerData pd,
+            @Nullable MilestoneData data,
+            ExportOptions options,
+            ZoneId zone) throws IOException {
+        return exportPlayerCsv(dir, uuid, playerName, pd, data,
+                options, Instant.now(), zone);
     }
 
     static String exportPlayerCsv(
@@ -878,40 +1014,93 @@ public final class MilestoneExport {
             Map<TargetKey, WorldFirstRecord> worldFirsts,
             Function<String, String> itemNameResolver,
             ZoneId zone) throws IOException {
+        return exportPlayerCsv(dir, uuid, playerName, pd, worldFirsts, itemNameResolver,
+                Instant.now(), zone);
+    }
+
+    static String exportPlayerCsv(
+            Path dir,
+            UUID uuid,
+            @Nullable String playerName,
+            @Nullable MilestoneData.PlayerData pd,
+            Map<TargetKey, WorldFirstRecord> worldFirsts,
+            Function<String, String> itemNameResolver,
+            Instant generatedAt,
+            ZoneId zone) throws IOException {
+        return exportPlayerCsv(dir, uuid, playerName, pd, worldFirsts, itemNameResolver,
+                ExportOptions.DEFAULT, generatedAt, zone);
+    }
+
+    static String exportPlayerCsv(
+            Path dir,
+            UUID uuid,
+            @Nullable String playerName,
+            @Nullable MilestoneData.PlayerData pd,
+            Map<TargetKey, WorldFirstRecord> worldFirsts,
+            Function<String, String> itemNameResolver,
+            ExportOptions options,
+            Instant generatedAt,
+            ZoneId zone) throws IOException {
         Files.createDirectories(dir);
-        String fileName = sanitizePlayerCsvFileName(playerName, uuid);
+        String canonical = options.anonymized()
+                ? ExportOptions.anonymizedFileBase(uuid) + ".csv"
+                : sanitizePlayerCsvFileName(playerName, uuid);
+        String fileName = options.snapshot()
+                ? resolveSnapshotFileName(dir, canonical, generatedAt, zone)
+                : canonical;
         Path target = dir.resolve(fileName).normalize();
         if (!target.getParent().equals(dir.normalize())) {
             throw new IOException("Invalid export target path");
         }
-
-        PlayerExportSnapshot snapshot = collectPlayerSnapshot(uuid, playerName, pd);
-        String csv = renderPlayerCsv(snapshot, worldFirsts, itemNameResolver, zone);
-        writeTextAtomically(dir, fileName, target, csv);
+        long cutoff = ExportOptions.cutoffMillis(options, generatedAt);
+        PlayerExportSnapshot snapshot = filterSnapshot(collectPlayerSnapshot(uuid, playerName, pd), cutoff);
+        String csv = renderPlayerCsv(snapshot, worldFirstsInWindow(worldFirsts, cutoff),
+                itemNameResolver, options, generatedAt, zone);
+        if (options.snapshot()) {
+            writeExportContent(dir, fileName, csv, options);
+        } else {
+            writeTextAtomically(dir, fileName, target, csv);
+        }
         return ItemMilestoneLog.MOD_ID + "/exports/" + fileName;
     }
 
     public static String exportAllCsv(Path dir, MilestoneData data) throws IOException {
-        return exportAllCsv(
-                dir,
-                data,
-                MilestoneExport::resolveItemDisplayName,
-                Config.displayTimeZone());
+        return exportAllCsv(dir, data, MilestoneExport::resolveItemDisplayName,
+                Instant.now(), displayZone());
     }
 
     /** CSV all-players entry point used by commands that carry {@link ExportOptions}. */
+    public static String exportAllCsv(Path dir, MilestoneData data, ExportOptions options,
+                                      Instant generatedAt, ZoneId zone) throws IOException {
+        String canonical = CsvExportRenderer.ALL_PLAYERS_CSV_FILE;
+        String fileName = options.snapshot()
+                ? resolveSnapshotFileName(dir, canonical, generatedAt, zone)
+                : canonical;
+        String csv = renderAllPlayersCsv(collectAllPlayerSnapshots(data), data.worldFirsts(),
+                MilestoneExport::resolveItemDisplayName,
+                ExportOptions.cutoffMillis(options, generatedAt), options, generatedAt, zone);
+        writeRendered(dir, fileName, csv, options);
+        return relativePath(fileName);
+    }
+
     public static String exportAllCsv(Path dir, MilestoneData data, ExportOptions options, ZoneId zone)
             throws IOException {
-        if (!options.snapshot()) {
-            return exportAllCsv(dir, data);
-        }
-        String fileName = resolveSnapshotFileName(dir, CsvExportRenderer.ALL_PLAYERS_CSV_FILE,
-                Instant.now(), zone);
-        List<PlayerExportSnapshot> snapshots = collectAllPlayerSnapshots(data);
-        String csv = renderAllPlayersCsv(snapshots, data.worldFirsts(),
-                MilestoneExport::resolveItemDisplayName, zone);
-        writeExportContent(dir, fileName, csv, options);
-        return relativePath(fileName);
+        return exportAllCsv(dir, data, options, Instant.now(), zone);
+    }
+
+    static String exportAllCsv(
+            Path dir,
+            MilestoneData data,
+            Function<String, String> itemNameResolver,
+            Instant generatedAt,
+            ZoneId zone) throws IOException {
+        Files.createDirectories(dir);
+        String fileName = CsvExportRenderer.ALL_PLAYERS_CSV_FILE;
+        Path target = dir.resolve(fileName).normalize();
+        String csv = renderAllPlayersCsv(collectAllPlayerSnapshots(data), data.worldFirsts(),
+                itemNameResolver, ExportOptions.NO_CUTOFF, ExportOptions.DEFAULT, generatedAt, zone);
+        writeTextAtomically(dir, fileName, target, csv);
+        return ItemMilestoneLog.MOD_ID + "/exports/" + fileName;
     }
 
     static String exportAllCsv(
@@ -919,23 +1108,18 @@ public final class MilestoneExport {
             MilestoneData data,
             Function<String, String> itemNameResolver,
             ZoneId zone) throws IOException {
-        Files.createDirectories(dir);
-        String fileName = CsvExportRenderer.ALL_PLAYERS_CSV_FILE;
-        Path target = dir.resolve(fileName).normalize();
-
-        List<PlayerExportSnapshot> snapshots = collectAllPlayerSnapshots(data);
-        String csv = renderAllPlayersCsv(snapshots, data.worldFirsts(), itemNameResolver, zone);
-        writeTextAtomically(dir, fileName, target, csv);
-        return ItemMilestoneLog.MOD_ID + "/exports/" + fileName;
+        return exportAllCsv(dir, data, itemNameResolver, Instant.now(), zone);
     }
 
     static String renderPlayerCsv(
             PlayerExportSnapshot snapshot,
             @Nullable Map<TargetKey, WorldFirstRecord> worldFirsts,
             @Nullable Function<String, String> itemNameResolver,
+            ExportOptions options,
+            Instant generatedAt,
             ZoneId zone) {
         List<CsvExportRenderer.Row> rows = new ArrayList<>();
-        appendCsvRowsForSnapshot(rows, snapshot, worldFirsts, itemNameResolver, zone);
+        appendCsvRowsForSnapshot(rows, snapshot, worldFirsts, itemNameResolver, options, generatedAt, zone);
         return CsvExportRenderer.render(rows);
     }
 
@@ -943,21 +1127,26 @@ public final class MilestoneExport {
             List<PlayerExportSnapshot> snapshots,
             @Nullable Map<TargetKey, WorldFirstRecord> worldFirsts,
             @Nullable Function<String, String> itemNameResolver,
+            long cutoff,
+            ExportOptions options,
+            Instant generatedAt,
             ZoneId zone) {
         List<PlayerExportSnapshot> sorted = new ArrayList<>(snapshots);
         sorted.sort((a, b) -> {
-            String na = a.playerName();
-            String nb = b.playerName();
+            String na = outputName(a.playerName(), options);
+            String nb = outputName(b.playerName(), options);
             int c = String.CASE_INSENSITIVE_ORDER.compare(na, nb);
             if (c != 0) {
                 return c;
             }
             c = na.compareTo(nb);
-            return c != 0 ? c : a.uuid().compareTo(b.uuid());
+            return c != 0 ? c : outputUuid(a.uuid(), options).compareTo(outputUuid(b.uuid(), options));
         });
         List<CsvExportRenderer.Row> rows = new ArrayList<>();
-        for (PlayerExportSnapshot snapshot : sorted) {
-            appendCsvRowsForSnapshot(rows, snapshot, worldFirsts, itemNameResolver, zone);
+        Map<TargetKey, WorldFirstRecord> firsts = worldFirstsInWindow(worldFirsts, cutoff);
+        for (PlayerExportSnapshot raw : sorted) {
+            appendCsvRowsForSnapshot(rows, filterSnapshot(raw, cutoff), firsts,
+                    itemNameResolver, options, generatedAt, zone);
         }
         return CsvExportRenderer.render(rows);
     }
@@ -967,6 +1156,8 @@ public final class MilestoneExport {
             PlayerExportSnapshot snapshot,
             @Nullable Map<TargetKey, WorldFirstRecord> worldFirsts,
             @Nullable Function<String, String> itemNameResolver,
+            ExportOptions options,
+            Instant generatedAt,
             ZoneId zone) {
         if (snapshot.records().isEmpty()) {
             return;
@@ -975,8 +1166,10 @@ public final class MilestoneExport {
         entries.sort(Comparator.comparingInt((Map.Entry<TargetKey, MilestoneRecord> e) -> e.getValue().playTicks())
                 .thenComparing(Map.Entry::getKey));
 
-        String uuidStr = snapshot.uuid().toString();
-        String playerName = snapshot.playerName();
+        String uuidStr = outputUuid(snapshot.uuid(), options);
+        String playerName = outputName(snapshot.playerName(), options);
+        String generatedText = ExportOptions.generatedAt(generatedAt, zone);
+        String timeZoneText = ExportOptions.timeZoneId(zone);
         for (Map.Entry<TargetKey, MilestoneRecord> entry : entries) {
             TargetKey key = entry.getKey();
             MilestoneRecord rec = entry.getValue();
@@ -986,7 +1179,6 @@ public final class MilestoneExport {
             Long epochMillis = rec.hasEpoch() ? rec.epochMillis() : null;
             String dateText = rec.hasEpoch() ? Playtime.formatDate(rec.epochMillis(), zone) : "";
             WorldFirstRecord wf = worldFirsts != null ? worldFirsts.get(key) : null;
-            boolean isWorldFirst = wf != null && snapshot.uuid().equals(wf.playerUuid());
             out.add(new CsvExportRenderer.Row(
                     uuidStr,
                     playerName,
@@ -998,7 +1190,10 @@ public final class MilestoneExport {
                     displayDay,
                     epochMillis,
                     dateText,
-                    isWorldFirst));
+                    isWorldFirstFor(snapshot, wf, options),
+                    generatedText,
+                    timeZoneText,
+                    ""));
         }
     }
 
@@ -1045,6 +1240,15 @@ public final class MilestoneExport {
         return TargetKey.tryParseCount(prim.getAsString());
     }
 
+    /** Anonymized JSON carries an explicit marker; its identities cannot be written back (F-150-92-4). */
+    private static void rejectIfAnonymized(JsonObject root) {
+        JsonElement marker = root.get(ExportOptions.ANONYMIZED_MARKER);
+        if (marker != null && marker.isJsonPrimitive() && marker.getAsJsonPrimitive().isBoolean()
+                && marker.getAsBoolean()) {
+            throw new AnonymizedExportRejectedException();
+        }
+    }
+
     private static JsonObject readJsonObject(Path file, long maxBytes) throws IOException, IllegalArgumentException {
         if (Files.size(file) > maxBytes) {
             throw new IOException("Import file exceeds " + maxBytes + " bytes");
@@ -1064,6 +1268,7 @@ public final class MilestoneExport {
 
     public static ImportPayload parseSinglePlayerExport(Path file) throws IOException, IllegalArgumentException {
         JsonObject root = readJsonObject(file, MAX_IMPORT_BYTES);
+        rejectIfAnonymized(root);
 
         Integer format = parseStrictJsonInt(root.get("format"));
         if (format == null || format != FORMAT_VERSION) {
@@ -1083,6 +1288,7 @@ public final class MilestoneExport {
     static AllPlayersImportPayload parseAllPlayersExport(Path file, long maxBytes)
             throws IOException, IllegalArgumentException {
         JsonObject root = readJsonObject(file, maxBytes);
+        rejectIfAnonymized(root);
 
         Integer format = parseStrictJsonInt(root.get("format"));
         if (format == null || format != FORMAT_VERSION) {

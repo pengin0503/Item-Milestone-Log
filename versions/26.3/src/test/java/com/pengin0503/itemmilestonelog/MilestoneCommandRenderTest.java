@@ -30,6 +30,7 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -394,4 +395,23 @@ class MilestoneCommandRenderTest {
                     .contains("/milestonelog " + name), name + " bare usage changed");
         }
     }
+    @Test
+    void anonymizedExportFileIsRejectedByImport(@TempDir Path tempDir) throws Exception {
+        Path file = tempDir.resolve("anonymous.json");
+        Files.writeString(file, "{\n"
+                + "  \"format\": 1,\n"
+                + "  \"player\": {\"uuid\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"anonymous\"},\n"
+                + "  \"targets\": [],\n"
+                + "  \"records\": {},\n"
+                + "  \"anonymized\": true\n"
+                + "}\n");
+        assertThrows(MilestoneExport.AnonymizedExportRejectedException.class,
+                () -> MilestoneExport.parseSinglePlayerExport(file));
+        assertThrows(MilestoneExport.AnonymizedExportRejectedException.class,
+                () -> MilestoneExport.parseAllPlayersExport(file));
+        assertEquals("Anonymized export files cannot be imported: secret.json",
+                ServerLang.formatForLang("en_us",
+                        "message.itemmilestonelog.export_anonymized_reject_import", "secret.json"));
+    }
+
 }
