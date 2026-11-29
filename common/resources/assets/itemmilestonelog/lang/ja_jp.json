@@ -879,5 +879,12 @@
   "message.itemmilestonelog.export_since_invalid": "エクスポート日数は %s の範囲で指定してください",
   "message.itemmilestonelog.export_since_empty": "指定した期間にマイルストーン記録はありません",
   "message.itemmilestonelog.export_anonymized_reject_import": "匿名化エクスポートはインポートできません: %s",
-  "message.itemmilestonelog.export_anonymized_written": "匿名化エクスポートを書き出しました: %s"
+  "message.itemmilestonelog.export_anonymized_written": "匿名化エクスポートを書き出しました: %s",
+  "html.itemmilestonelog.title": "アイテムマイルストーンログ",
+  "html.itemmilestonelog.generated": "生成日時: %s",
+  "html.itemmilestonelog.targets": "目標達成率",
+  "html.itemmilestonelog.records": "記録済みマイルストーン",
+  "html.itemmilestonelog.completion": "達成率",
+  "html.itemmilestonelog.world_first": "世界初",
+  "html.itemmilestonelog.lang": "ja"
 }

@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -223,9 +224,98 @@ public final class HtmlExportRenderer {
               color: var(--muted);
               font-style: italic;
             }
+            /* step 7 PR-3: F-150-94 expressiveness + F-150-95 print, appended in one block. */
+            .summary-grid.summary-grid--columns {
+              display: grid;
+              grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+            .progress-fill.progress-fill--partial { background: var(--accent); }
+            .progress-fill.progress-fill--complete { background: #1a7f37; }
+            .progress-fill.progress-fill--world-first { background: #9a6700; }
+            tbody tr:nth-child(even) { background: var(--bg); }
+            .progress-svg { display: block; width: 100%; height: 8px; margin-bottom: 16px; }
+            .progress-svg rect.progress-svg-track { fill: var(--bar-bg); }
+            .progress-svg rect.progress-svg-fill--partial { fill: var(--accent); }
+            .progress-svg rect.progress-svg-fill--complete { fill: #1a7f37; }
+            .progress-svg rect.progress-svg-fill--world-first { fill: #9a6700; }
+            @media print {
+              body { background: #ffffff !important; color: #000000 !important; }
+              .card, .stat, code, .wf { background: transparent !important; box-shadow: none !important; }
+              .toc, .toc a, nav.card, .no-print { display: none !important; }
+              table { page-break-inside: auto; }
+              thead { display: table-header-group; }
+              tr { page-break-inside: avoid; page-break-after: auto; }
+            }
+            @page { margin: 12mm; }
             """;
 
     private HtmlExportRenderer() {
+    }
+
+    // -------------------------------------------------- step 7 PR-3: i18n / SVG (F-150-96)
+
+    public static final String KEY_TITLE = "html.itemmilestonelog.title";
+    public static final String KEY_GENERATED = "html.itemmilestonelog.generated";
+    public static final String KEY_TARGETS = "html.itemmilestonelog.targets";
+    public static final String KEY_RECORDS = "html.itemmilestonelog.records";
+    public static final String KEY_COMPLETION = "html.itemmilestonelog.completion";
+    public static final String KEY_WORLD_FIRST = "html.itemmilestonelog.world_first";
+    public static final String KEY_LANG = "html.itemmilestonelog.lang";
+
+    /** Resolves one of the seven {@code html.itemmilestonelog.*} keys (F-150-96/D-150-265). */
+    @FunctionalInterface
+    public interface LabelProvider {
+        String label(String key, Object... args);
+    }
+
+    /** Java-only defaults: the exact historical English wording, for callers without Minecraft. */
+    private static final Map<String, String> DEFAULT_LABELS = Map.of(
+            KEY_TITLE, "Item Milestone Log",
+            KEY_GENERATED, "Generated: %s",
+            KEY_TARGETS, "Target Completion",
+            KEY_RECORDS, "Recorded Milestones",
+            KEY_COMPLETION, "Completion",
+            KEY_WORLD_FIRST, "World First",
+            KEY_LANG, "en");
+
+    /** MC-free default provider; keyless callers keep the historical English HTML byte shape. */
+    public static final LabelProvider DEFAULT_LABEL_PROVIDER = (key, args) -> {
+        String template = DEFAULT_LABELS.getOrDefault(key, key);
+        return args == null || args.length == 0
+                ? template
+                : String.format(Locale.ROOT, template, args);
+    };
+
+    /** Converts a bundled {@code discordLanguage()} value ({@code en_us}/{@code ja_jp}) into an HTML tag. */
+    public static String languageTag(String bundledLanguage) {
+        if (bundledLanguage == null || bundledLanguage.isBlank()) {
+            return "en";
+        }
+        String lower = bundledLanguage.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("ja")) {
+            return "ja";
+        }
+        return "en";
+    }
+
+    private static String label(LabelProvider labels, String key, String fallback, Object... args) {
+        String value = null;
+        if (labels != null) {
+            try {
+                value = labels.label(key, args);
+            } catch (RuntimeException ignored) {
+                value = null;
+            }
+        }
+        return value == null || value.isBlank() || key.equals(value) ? fallback : value;
+    }
+
+    /** Three-stage progress tint: world-first, then complete, then incomplete (F-150-94). */
+    private static String progressTier(int floorPercent, int worldFirstCount) {
+        if (worldFirstCount > 0) {
+            return "world-first";
+        }
+        return floorPercent >= 100 ? "complete" : "partial";
     }
 
     /**
@@ -345,22 +435,37 @@ public final class HtmlExportRenderer {
         return GENERATED_AT_FORMATTER.withZone(effectiveZone).format(effectiveInstant);
     }
 
-    /** Renders a standalone HTML summary document for a single player. */
+    /** Renders a standalone HTML summary document for a single player (historical English/CSS mode). */
     public static String renderSinglePlayer(PlayerReport report, Instant generatedAt, ZoneId zone) {
+        return renderSinglePlayer(report, generatedAt, zone,
+                ExportOptions.DEFAULT, "en", DEFAULT_LABEL_PROVIDER, false);
+    }
+
+    /**
+     * Extended single-player renderer (F-150-94/96): shared {@link ExportOptions}, language tag and
+     * label provider are appended after the historical arguments; never reorders or removes them.
+     * SVG progress is selected either explicitly or by {@code formatVariant == "svg"}.
+     */
+    public static String renderSinglePlayer(PlayerReport report, Instant generatedAt, ZoneId zone,
+                                            ExportOptions options, String languageTag,
+                                            LabelProvider labels, boolean svgProgress) {
         PlayerReport safeReport = report != null
                 ? report
                 : new PlayerReport(null, "player", new CompletionSummary(0, 0, 0), List.of());
         String escapedName = TextEscaping.escapeHtml(safeReport.playerName());
-        String generatedText = TextEscaping.escapeHtml(formatGeneratedAt(generatedAt, zone));
+        String brandedTitle = label(labels, KEY_TITLE, "Item Milestone Log") + " — " + safeReport.playerName();
+        String generatedText = TextEscaping.escapeHtml(label(labels, KEY_GENERATED, "Generated: %s",
+                formatGeneratedAt(generatedAt, zone)));
 
         StringBuilder sb = new StringBuilder(2048);
-        appendDocumentStart(sb, "Item Milestone Log — " + safeReport.playerName());
+        appendDocumentStart(sb, brandedTitle, languageTag, labels);
         sb.append("<div class=\"container\">\n");
         sb.append("  <header class=\"page-header\">\n");
-        sb.append("    <h1>Item Milestone Log &mdash; ").append(escapedName).append("</h1>\n");
-        sb.append("    <p class=\"meta\">Generated: ").append(generatedText).append("</p>\n");
+        sb.append("    <h1>").append(TextEscaping.escapeHtml(label(labels, KEY_TITLE, "Item Milestone Log")))
+                .append(" &mdash; ").append(escapedName).append("</h1>\n");
+        sb.append("    <p class=\"meta\">").append(generatedText).append("</p>\n");
         sb.append("  </header>\n");
-        appendPlayerSection(sb, safeReport, null);
+        appendPlayerSection(sb, safeReport, null, labels, useSvg(options, svgProgress));
         sb.append("</div>\n");
         appendDocumentEnd(sb);
         return sb.toString();
@@ -368,10 +473,23 @@ public final class HtmlExportRenderer {
 
     /** Renders a standalone HTML summary document containing all players' sections. */
     public static String renderAllPlayers(List<PlayerReport> reports, Instant generatedAt, ZoneId zone) {
+        return renderAllPlayers(reports, generatedAt, zone,
+                ExportOptions.DEFAULT, "en", DEFAULT_LABEL_PROVIDER, false);
+    }
+
+    /**
+     * Extended all-players renderer (F-150-94/96): arguments appended after the historical ones
+     * only; {@code now} is still the single shared instant supplied by the caller.
+     */
+    public static String renderAllPlayers(List<PlayerReport> reports, Instant generatedAt, ZoneId zone,
+                                          ExportOptions options, String languageTag,
+                                          LabelProvider labels, boolean svgProgress) {
         List<PlayerReport> safeReports = reports != null
                 ? reports.stream().filter(report -> report != null).toList()
                 : List.of();
-        String generatedText = TextEscaping.escapeHtml(formatGeneratedAt(generatedAt, zone));
+        String brand = label(labels, KEY_TITLE, "Item Milestone Log");
+        String generatedText = TextEscaping.escapeHtml(label(labels, KEY_GENERATED, "Generated: %s",
+                formatGeneratedAt(generatedAt, zone)));
         int totalRecords = 0;
         for (PlayerReport r : safeReports) {
             if (r != null) {
@@ -380,11 +498,12 @@ public final class HtmlExportRenderer {
         }
 
         StringBuilder sb = new StringBuilder(4096);
-        appendDocumentStart(sb, "Item Milestone Log — All Players");
+        appendDocumentStart(sb, brand + " — All Players", languageTag, labels);
         sb.append("<div class=\"container\">\n");
         sb.append("  <header class=\"page-header\">\n");
-        sb.append("    <h1>Item Milestone Log &mdash; All Players</h1>\n");
-        sb.append("    <p class=\"meta\">Generated: ").append(generatedText)
+        sb.append("    <h1>").append(TextEscaping.escapeHtml(brand))
+                .append(" &mdash; All Players</h1>\n");
+        sb.append("    <p class=\"meta\">").append(generatedText)
                 .append(" &middot; Players: ").append(safeReports.size())
                 .append(" &middot; Total records: ").append(totalRecords).append("</p>\n");
         sb.append("  </header>\n");
@@ -414,7 +533,7 @@ public final class HtmlExportRenderer {
             for (int i = 0; i < safeReports.size(); i++) {
                 PlayerReport r = safeReports.get(i);
                 if (r != null) {
-                    appendPlayerSection(sb, r, "player-" + i);
+                    appendPlayerSection(sb, r, "player-" + i, labels, useSvg(options, svgProgress));
                 }
             }
         }
@@ -424,9 +543,16 @@ public final class HtmlExportRenderer {
         return sb.toString();
     }
 
-    private static void appendDocumentStart(StringBuilder sb, String title) {
+    /** SVG progress is opt-in; CSS stays the default for every historical call. */
+    private static boolean useSvg(ExportOptions options, boolean svgProgress) {
+        return svgProgress || (options != null && "svg".equalsIgnoreCase(options.formatVariant()));
+    }
+
+    private static void appendDocumentStart(StringBuilder sb, String title, String languageTag,
+                                            LabelProvider labels) {
+        String htmlLang = label(labels, KEY_LANG, languageTag(languageTag));
         sb.append("<!DOCTYPE html>\n");
-        sb.append("<html lang=\"en\">\n");
+        sb.append("<html lang=\"").append(TextEscaping.escapeHtml(htmlLang)).append("\">\n");
         sb.append("<head>\n");
         sb.append("  <meta charset=\"utf-8\">\n");
         sb.append("  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
@@ -443,7 +569,8 @@ public final class HtmlExportRenderer {
         sb.append("</html>\n");
     }
 
-    private static void appendPlayerSection(StringBuilder sb, PlayerReport report, String sectionId) {
+    private static void appendPlayerSection(StringBuilder sb, PlayerReport report, String sectionId,
+                                            LabelProvider labels, boolean svgProgress) {
         int worldFirstCount = 0;
         for (RecordRow row : report.rows()) {
             if (row.worldFirst()) {
@@ -451,6 +578,11 @@ public final class HtmlExportRenderer {
             }
         }
         CompletionSummary completion = report.completion();
+        String targetsLabel = label(labels, KEY_TARGETS, "Target Completion");
+        String recordsLabel = label(labels, KEY_RECORDS, "Recorded Milestones");
+        String worldFirstLabel = label(labels, KEY_WORLD_FIRST, "World First");
+        String completionLabel = label(labels, KEY_COMPLETION, "Completion");
+        String progressTier = progressTier(completion.floorPercent(), worldFirstCount);
 
         sb.append("  <section class=\"card\"");
         if (sectionId != null && !sectionId.isEmpty()) {
@@ -464,20 +596,36 @@ public final class HtmlExportRenderer {
         }
         sb.append("    </div>\n");
 
-        sb.append("    <div class=\"summary-grid\">\n");
-        sb.append("      <div class=\"stat\"><div class=\"stat-label\">Target Completion</div><div class=\"stat-value\">")
+        sb.append("    <div class=\"summary-grid summary-grid--columns\">\n");
+        sb.append("      <div class=\"stat\"><div class=\"stat-label\">")
+                .append(TextEscaping.escapeHtml(targetsLabel)).append("</div><div class=\"stat-value\">")
                 .append(TextEscaping.escapeHtml(completion.formatSummary())).append("</div></div>\n");
-        sb.append("      <div class=\"stat\"><div class=\"stat-label\">Recorded Milestones</div><div class=\"stat-value\">")
+        sb.append("      <div class=\"stat\"><div class=\"stat-label\">")
+                .append(TextEscaping.escapeHtml(recordsLabel)).append("</div><div class=\"stat-value\">")
                 .append(completion.totalRecords()).append("</div></div>\n");
-        sb.append("      <div class=\"stat\"><div class=\"stat-label\">World Firsts</div><div class=\"stat-value\">")
+        sb.append("      <div class=\"stat\"><div class=\"stat-label\">")
+                .append(TextEscaping.escapeHtml(worldFirstLabel)).append("</div><div class=\"stat-value\">")
                 .append(worldFirstCount).append("</div></div>\n");
         sb.append("    </div>\n");
 
         if (completion.totalTargets() > 0) {
             int barWidth = Math.max(0, Math.min(100, completion.floorPercent()));
-            sb.append("    <div class=\"progress-track\" role=\"progressbar\" aria-valuenow=\"")
-                    .append(barWidth).append("\" aria-valuemin=\"0\" aria-valuemax=\"100\">")
-                    .append("<div class=\"progress-fill\" style=\"width: ").append(barWidth).append("%\"></div></div>\n");
+            if (svgProgress) {
+                // Inline SVG only: no xmlns URL, no script, no external reference (F-150-96).
+                sb.append("    <svg class=\"progress-svg\" viewBox=\"0 0 100 8\" preserveAspectRatio=\"none\"")
+                        .append(" role=\"progressbar\" aria-label=\"").append(TextEscaping.escapeHtml(completionLabel))
+                        .append("\" aria-valuenow=\"").append(barWidth)
+                        .append("\" aria-valuemin=\"0\" aria-valuemax=\"100\">")
+                        .append("<rect class=\"progress-svg-track\" x=\"0\" y=\"0\" width=\"100\" height=\"8\" rx=\"4\"></rect>")
+                        .append("<rect class=\"progress-svg-fill--").append(progressTier)
+                        .append("\" x=\"0\" y=\"0\" width=\"").append(barWidth)
+                        .append("\" height=\"8\" rx=\"4\"></rect></svg>\n");
+            } else {
+                sb.append("    <div class=\"progress-track\" role=\"progressbar\" aria-valuenow=\"")
+                        .append(barWidth).append("\" aria-valuemin=\"0\" aria-valuemax=\"100\">")
+                        .append("<div class=\"progress-fill progress-fill--").append(progressTier)
+                        .append("\" style=\"width: ").append(barWidth).append("%\"></div></div>\n");
+            }
         }
 
         if (report.rows().isEmpty()) {
@@ -493,7 +641,7 @@ public final class HtmlExportRenderer {
             sb.append("            <th>Playtime</th>\n");
             sb.append("            <th>Day</th>\n");
             sb.append("            <th>Date</th>\n");
-            sb.append("            <th>World First</th>\n");
+            sb.append("            <th>").append(TextEscaping.escapeHtml(worldFirstLabel)).append("</th>\n");
             sb.append("          </tr>\n");
             sb.append("        </thead>\n");
             sb.append("        <tbody>\n");
@@ -513,9 +661,13 @@ public final class HtmlExportRenderer {
                 sb.append("            <td class=\"nowrap\">")
                         .append(row.dateText().isEmpty() ? "<span class=\"muted\">&mdash;</span>" : TextEscaping.escapeHtml(row.dateText()))
                         .append("</td>\n");
-                sb.append("            <td>")
-                        .append(row.worldFirst() ? "<span class=\"wf\" title=\"World First\">&#9733; World First</span>" : "")
-                        .append("</td>\n");
+                sb.append("            <td>");
+                if (row.worldFirst()) {
+                    String escapedWorldFirst = TextEscaping.escapeHtml(worldFirstLabel);
+                    sb.append("<span class=\"wf\" title=\"").append(escapedWorldFirst)
+                            .append("\">&#9733; ").append(escapedWorldFirst).append("</span>");
+                }
+                sb.append("</td>\n");
                 sb.append("          </tr>\n");
             }
             sb.append("        </tbody>\n");
