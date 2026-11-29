@@ -879,7 +879,8 @@ public final class MilestoneExport {
             ZoneId zone) {
         HtmlExportRenderer.PlayerReport report =
                 toHtmlPlayerReport(snapshot, defaultTargets, worldFirsts, itemNameResolver, options, zone);
-        return HtmlExportRenderer.renderSinglePlayer(report, generatedAt, zone);
+        return HtmlExportRenderer.renderSinglePlayer(report, generatedAt, zone, options,
+                htmlLanguageTag(), htmlLabelProvider(), false);
     }
 
     static String renderAllPlayersHtml(
@@ -906,7 +907,28 @@ public final class MilestoneExport {
             reports.add(toHtmlPlayerReport(snapshot, defaultTargets, worldFirsts,
                     itemNameResolver, options, zone));
         }
-        return HtmlExportRenderer.renderAllPlayers(reports, generatedAt, zone);
+        return HtmlExportRenderer.renderAllPlayers(reports, generatedAt, zone, options,
+                htmlLanguageTag(), htmlLabelProvider(), false);
+    }
+
+    // F-150-96/D-150-265: reuse the server-side discordLanguage; no new Config key or time source.
+    // Plain unit tests render before the config is loaded, so fall back to the bundled default.
+    private static String htmlConfigLanguage() {
+        try {
+            String language = Config.DISCORD_LANGUAGE.get();
+            return language != null ? language : "en_us";
+        } catch (IllegalStateException notLoaded) {
+            return "en_us";
+        }
+    }
+
+    private static String htmlLanguageTag() {
+        return HtmlExportRenderer.languageTag(htmlConfigLanguage());
+    }
+
+    private static HtmlExportRenderer.LabelProvider htmlLabelProvider() {
+        String language = htmlConfigLanguage();
+        return (key, args) -> ServerLang.formatForLang(language, key, args);
     }
 
     private static String displayNameForSnapshot(PlayerExportSnapshot snapshot, ExportOptions options) {

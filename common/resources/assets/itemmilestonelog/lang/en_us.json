@@ -879,5 +879,12 @@
   "message.itemmilestonelog.export_since_invalid": "Export days must be between %s",
   "message.itemmilestonelog.export_since_empty": "No milestone records in the selected period",
   "message.itemmilestonelog.export_anonymized_reject_import": "Anonymized export files cannot be imported: %s",
-  "message.itemmilestonelog.export_anonymized_written": "Anonymized export written: %s"
+  "message.itemmilestonelog.export_anonymized_written": "Anonymized export written: %s",
+  "html.itemmilestonelog.title": "Item Milestone Log",
+  "html.itemmilestonelog.generated": "Generated: %s",
+  "html.itemmilestonelog.targets": "Target Completion",
+  "html.itemmilestonelog.records": "Recorded Milestones",
+  "html.itemmilestonelog.completion": "Completion",
+  "html.itemmilestonelog.world_first": "World First",
+  "html.itemmilestonelog.lang": "en"
 }

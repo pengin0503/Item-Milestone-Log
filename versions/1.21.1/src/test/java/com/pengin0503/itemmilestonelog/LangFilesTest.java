@@ -268,6 +268,33 @@ class LangFilesTest {
                 true));
     }
 
+    @Test
+    void step7HtmlExportKeysExistInBothLanguagesWithMatchingSlots() throws Exception {
+        Map<String, String> en = read("en_us");
+        Map<String, String> ja = read("ja_jp");
+        Map<String, Integer> expectedSlots = Map.ofEntries(
+                Map.entry("html.itemmilestonelog.title", 0),
+                Map.entry("html.itemmilestonelog.generated", 1),
+                Map.entry("html.itemmilestonelog.targets", 0),
+                Map.entry("html.itemmilestonelog.records", 0),
+                Map.entry("html.itemmilestonelog.completion", 0),
+                Map.entry("html.itemmilestonelog.world_first", 0),
+                Map.entry("html.itemmilestonelog.lang", 0));
+        for (Map.Entry<String, Integer> expected : expectedSlots.entrySet()) {
+            String key = expected.getKey();
+            assertNotNull(en.get(key), "Missing en_us key: " + key);
+            assertNotNull(ja.get(key), "Missing ja_jp key: " + key);
+            assertFalse(en.get(key).isBlank(), "Blank en_us value: " + key);
+            assertFalse(ja.get(key).isBlank(), "Blank ja_jp value: " + key);
+            assertEquals(expected.getValue().intValue(), extractFormatSlots(key + " (en)", en.get(key)).size());
+            assertEquals(expected.getValue().intValue(), extractFormatSlots(key + " (ja)", ja.get(key)).size());
+            assertEquals(extractFormatSlots(key, en.get(key)), extractFormatSlots(key, ja.get(key)),
+                    "placeholder slots differ for " + key);
+        }
+        assertEquals("en", en.get("html.itemmilestonelog.lang"));
+        assertEquals("ja", ja.get("html.itemmilestonelog.lang"));
+    }
+
     private static void validateLanguageAgainstEnglish(
             String language,
             Map<String, String> en,
