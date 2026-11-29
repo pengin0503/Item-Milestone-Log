@@ -875,5 +875,9 @@
   "itemmilestonelog.configuration.autoExportEnabled": "自動エクスポート",
   "itemmilestonelog.configuration.autoExportEnabled.tooltip": "<world>/itemmilestonelog/exports/ に HTML と JSON を定期的に書き出します（既定はオフ）。",
   "itemmilestonelog.configuration.autoExportIntervalHours": "自動エクスポート間隔（時間）",
-  "itemmilestonelog.configuration.autoExportIntervalHours.tooltip": "HTML/JSON の自動エクスポート間隔（1〜168 時間）。"
+  "itemmilestonelog.configuration.autoExportIntervalHours.tooltip": "HTML/JSON の自動エクスポート間隔（1〜168 時間）。",
+  "message.itemmilestonelog.export_since_invalid": "エクスポート日数は %s の範囲で指定してください",
+  "message.itemmilestonelog.export_since_empty": "指定した期間にマイルストーン記録はありません",
+  "message.itemmilestonelog.export_anonymized_reject_import": "匿名化エクスポートはインポートできません: %s",
+  "message.itemmilestonelog.export_anonymized_written": "匿名化エクスポートを書き出しました: %s"
 }

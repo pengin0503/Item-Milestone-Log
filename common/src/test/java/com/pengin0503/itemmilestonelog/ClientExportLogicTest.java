@@ -37,9 +37,10 @@ class ClientExportLogicTest {
     @Test
     void csvKeepsServerColumnOrderAndOmitsPlayerIdentity() {
         String csv = ClientExportLogic.renderCsv(snapshot(2), true);
-        assertTrue(csv.startsWith("\uFEFF# offline: true\r\n" + CsvExportRenderer.HEADER_LINE));
+        assertTrue(csv.startsWith("\uFEFF# offline: true\r\n" + CsvExportRenderer.HEADER_LINE_CLIENT));
         String[] cells = csv.split("\r\n")[2].split(",");
-        assertEquals(CsvExportRenderer.HEADER_COLUMNS.size(), cells.length);
+        assertEquals(CsvExportRenderer.HEADER_COLUMNS_CLIENT.size(), cells.length);
+        assertEquals(11, CsvExportRenderer.HEADER_COLUMNS_CLIENT.size());
         assertEquals("", cells[0]);
         assertEquals("", cells[1]);
         assertEquals("minecraft:diamond", cells[2]);

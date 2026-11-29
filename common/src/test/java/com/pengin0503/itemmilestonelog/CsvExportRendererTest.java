@@ -11,7 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CsvExportRendererTest {
     private static final String EXPECTED_HEADER =
-            "player_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first";
+            "player_uuid,player_name,item_id,count,item_name,play_ticks,playtime,day,epoch_millis,date,world_first"
+                    + ",generated_at,timezone,preset_id";
 
     @Test
     void rendersUtf8BomHeaderAndCrlfForEmptyRows() {
@@ -74,9 +75,9 @@ class CsvExportRendererTest {
         String csv = CsvExportRenderer.render(List.of(complete, legacyUnknown, zeroUnknown));
         String expected = "\uFEFF"
                 + EXPECTED_HEADER + "\r\n"
-                + "11111111-1111-1111-1111-111111111111,Alice,minecraft:diamond,64,ダイヤモンド,72000,1h 00m 00s,5,1795500000000,2026-11-24,true\r\n"
-                + "22222222-2222-2222-2222-222222222222,Bob,removedmod:relic,1,,1200,0h 01m 00s,,,,false\r\n"
-                + "22222222-2222-2222-2222-222222222222,Bob,minecraft:emerald,2,Emerald,2400,0h 02m 00s,,,,false\r\n";
+                + "11111111-1111-1111-1111-111111111111,Alice,minecraft:diamond,64,ダイヤモンド,72000,1h 00m 00s,5,1795500000000,2026-11-24,true,,,\r\n"
+                + "22222222-2222-2222-2222-222222222222,Bob,removedmod:relic,1,,1200,0h 01m 00s,,,,false,,,\r\n"
+                + "22222222-2222-2222-2222-222222222222,Bob,minecraft:emerald,2,Emerald,2400,0h 02m 00s,,,,false,,,\r\n";
         assertEquals(expected, csv);
 
         // No bare LF anywhere in rows without embedded newlines.
@@ -105,7 +106,7 @@ class CsvExportRendererTest {
                         + "\"Alice, \"\"The Great\"\"\","
                         + "mod:item,1,"
                         + "\"Line1\nLine2 \"\"quoted\"\"\r\nLine3\","
-                        + "20,0h 00m 01s,1,1000,1970-01-01,false",
+                        + "20,0h 00m 01s,1,1000,1970-01-01,false,,,",
                 formatted
         );
     }
@@ -132,7 +133,7 @@ class CsvExportRendererTest {
             String formatted = CsvExportRenderer.formatRow(row);
             String expected = "11111111-1111-1111-1111-111111111111,"
                     + expectedCells[i] + ",minecraft:diamond,1,"
-                    + expectedCells[i] + ",100,0h 00m 05s,1,1000,1970-01-01,false";
+                    + expectedCells[i] + ",100,0h 00m 05s,1,1000,1970-01-01,false,,,";
             assertEquals(expected, formatted);
         }
 
@@ -155,7 +156,7 @@ class CsvExportRendererTest {
                         + "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\","
                         + "minecraft:diamond,1,"
                         + "\"'+A1,B1\","
-                        + "200,0h 00m 10s,2,2000,1970-01-01,true",
+                        + "200,0h 00m 10s,2,2000,1970-01-01,true,,,",
                 CsvExportRenderer.formatRow(combined)
         );
 
@@ -174,8 +175,27 @@ class CsvExportRendererTest {
                 false
         );
         assertEquals(
-                "11111111-1111-1111-1111-111111111111,Steve,minecraft:diamond,-1,Diamond,-5,0h 00m 00s,1,1000,1970-01-01,false",
+                "11111111-1111-1111-1111-111111111111,Steve,minecraft:diamond,-1,Diamond,-5,0h 00m 00s,1,1000,1970-01-01,false,,,",
                 CsvExportRenderer.formatRow(negativeNumeric)
         );
     }
+    @Test
+    void analysisColumnsAreLastAndFormulaEscapedWhileClientHeaderStaysElevenColumns() {
+        assertEquals(List.of("player_uuid", "player_name", "item_id", "count", "item_name", "play_ticks",
+                        "playtime", "day", "epoch_millis", "date", "world_first"),
+                CsvExportRenderer.HEADER_COLUMNS_CLIENT);
+        assertEquals(14, CsvExportRenderer.HEADER_COLUMNS.size());
+        assertTrue(CsvExportRenderer.HEADER_LINE.endsWith(",generated_at,timezone,preset_id"));
+        assertEquals(11, CsvExportRenderer.HEADER_LINE_CLIENT.split(",").length);
+
+        CsvExportRenderer.Row row = new CsvExportRenderer.Row(
+                "uuid", "n", "minecraft:diamond", 1, "name", 1, "0h 00m 00s", 1L, 100L, "2026-11-24", false,
+                "=generated", "+zone", "@preset");
+        assertEquals("uuid,n,minecraft:diamond,1,name,1,0h 00m 00s,1,100,2026-11-24,false,"
+                        + "'=generated,'+zone,'@preset",
+                CsvExportRenderer.formatRow(row));
+        assertEquals("uuid,n,minecraft:diamond,1,name,1,0h 00m 00s,1,100,2026-11-24,false",
+                CsvExportRenderer.formatRowLegacy(row));
+    }
+
 }

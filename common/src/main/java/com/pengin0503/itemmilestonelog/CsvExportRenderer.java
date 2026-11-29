@@ -30,10 +30,20 @@ public final class CsvExportRenderer {
             "day",
             "epoch_millis",
             "date",
-            "world_first"
+            "world_first",
+            "generated_at",
+            "timezone",
+            "preset_id"
     );
 
     public static final String HEADER_LINE = String.join(",", HEADER_COLUMNS);
+
+    /**
+     * The shipped 11-column F26 shape. Only the client-side export uses it: server-side CSV gains
+     * three analysis columns (F-150-93), while the client file contract stays untouched (D-150-242).
+     */
+    public static final List<String> HEADER_COLUMNS_CLIENT = HEADER_COLUMNS.subList(0, 11);
+    public static final String HEADER_LINE_CLIENT = String.join(",", HEADER_COLUMNS_CLIENT);
 
     private CsvExportRenderer() {
     }
@@ -52,6 +62,9 @@ public final class CsvExportRenderer {
      * @param epochMillis wall-clock timestamp in milliseconds since Unix epoch, or {@code null} / {@code <= 0} when unknown
      * @param date        formatted date ({@code yyyy-MM-dd} in {@code displayTimeZone}), or empty when unknown
      * @param worldFirst  whether this player holds the world-first record for this target key
+     * @param generatedAt generation timestamp in the configured display time zone
+     * @param timeZone    ZoneId string used for the analysis columns
+     * @param presetId     optional preset id (empty when the export has no preset context)
      */
     public record Row(
             String playerUuid,
@@ -64,7 +77,10 @@ public final class CsvExportRenderer {
             Long displayDay,
             Long epochMillis,
             String date,
-            boolean worldFirst) {
+            boolean worldFirst,
+            String generatedAt,
+            String timeZone,
+            String presetId) {
         public Row {
             playerUuid = playerUuid != null ? playerUuid : "";
             playerName = playerName != null ? playerName : "";
@@ -72,11 +88,51 @@ public final class CsvExportRenderer {
             itemName = itemName != null ? itemName : "";
             playtime = playtime != null ? playtime : "";
             date = date != null ? date : "";
+            generatedAt = generatedAt != null ? generatedAt : "";
+            timeZone = timeZone != null ? timeZone : "";
+            presetId = presetId != null ? presetId : "";
+        }
+
+        /** Historic 11-column row; analysis columns stay empty. Used by the client export. */
+        public Row(String playerUuid, String playerName, String itemId, int count, String itemName,
+                   int playTicks, String playtime, Long displayDay, Long epochMillis, String date,
+                   boolean worldFirst) {
+            this(playerUuid, playerName, itemId, count, itemName, playTicks, playtime,
+                    displayDay, epochMillis, date, worldFirst, "", "", "");
         }
     }
 
     /** Formats a single data row without a trailing line break. */
     public static String formatRow(Row row) {
+        if (row == null) {
+            return ",,,,,,,,,,";
+        }
+        StringBuilder sb = new StringBuilder(128);
+        sb.append(TextEscaping.escapeCsvTextCell(row.playerUuid())).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.playerName())).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.itemId())).append(',');
+        sb.append(row.count()).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.itemName())).append(',');
+        sb.append(row.playTicks()).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.playtime())).append(',');
+        if (row.displayDay() != null && row.displayDay() > 0L) {
+            sb.append(row.displayDay());
+        }
+        sb.append(',');
+        if (row.epochMillis() != null && row.epochMillis() > 0L) {
+            sb.append(row.epochMillis());
+        }
+        sb.append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.date())).append(',');
+        sb.append(row.worldFirst()).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.generatedAt())).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.timeZone())).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.presetId()));
+        return sb.toString();
+    }
+
+    /** Formats a row with the shipped 11 columns only (client-side export contract). */
+    public static String formatRowLegacy(Row row) {
         if (row == null) {
             return ",,,,,,,,,,";
         }

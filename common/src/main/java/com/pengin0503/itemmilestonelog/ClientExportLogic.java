@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  * snapshot (or an equivalent snapshot supplied by the caller); the server export writer,
  * SavedData and the server's player data are never read or written.
  *
- * <p>Column order matches {@link CsvExportRenderer#HEADER_COLUMNS} and the JSON keys match
+ * <p>Column order matches {@link CsvExportRenderer#HEADER_COLUMNS_CLIENT} and the JSON keys match
  * {@code MilestoneExport}'s single-player shape, but player identity columns are deliberately
  * empty: only the player's own records are exported (D-150-192). Output stays under
  * {@link ClientStorageIO#CLIENT_DIR} and is written atomically through {@link ClientStorageIO}.
@@ -181,7 +181,7 @@ public final class ClientExportLogic {
             out.append("# offline: true").append(CsvExportRenderer.CRLF);
             lines++;
         }
-        out.append(CsvExportRenderer.HEADER_LINE).append(CsvExportRenderer.CRLF);
+        out.append(CsvExportRenderer.HEADER_LINE_CLIENT).append(CsvExportRenderer.CRLF);
         lines++;
         for (LocalSyncCache.CachedRecord record : sanitize(snapshot).records()) {
             if (lines >= MAX_LINES) {
@@ -191,7 +191,7 @@ public final class ClientExportLogic {
                     "", "", record.itemId(), Math.max(1, record.count()), "",
                     Math.max(0, record.playTicks()), "", record.day(),
                     record.epochMillis() > 0 ? record.epochMillis() : null, "", false);
-            out.append(CsvExportRenderer.formatRow(row)).append(CsvExportRenderer.CRLF);
+            out.append(CsvExportRenderer.formatRowLegacy(row)).append(CsvExportRenderer.CRLF);
             lines++;
         }
         return out.toString();

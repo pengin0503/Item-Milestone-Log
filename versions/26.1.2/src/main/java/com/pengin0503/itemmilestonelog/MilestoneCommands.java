@@ -3743,7 +3743,13 @@ public final class MilestoneCommands {
                         .executes(ctx -> executor.run(ctx, ExportOptions.DEFAULT.withSnapshot(true))));
     }
 
-    private static String exportDoneKey(ExportOptions options) {
+    private static String exportDoneKey(ExportOptions options, boolean emptyWindow) {
+        if (emptyWindow && options.sinceDays() > 0) {
+            return "message.itemmilestonelog.export_since_empty";
+        }
+        if (options.anonymized()) {
+            return "message.itemmilestonelog.export_anonymized_written";
+        }
         return options.snapshot()
                 ? "message.itemmilestonelog.export_snapshot_written"
                 : "message.itemmilestonelog.export_done";
@@ -3762,10 +3768,14 @@ public final class MilestoneCommands {
         MilestoneData.PlayerData pd = data.playerOrNull(player.getUUID());
         String playerName = player.getGameProfile().name();
         Path dir = MilestoneExport.exportsDir(player.level().getServer());
+        Instant now = Instant.now();
+        ZoneId zone = Config.displayTimeZone();
+        boolean empty = !MilestoneExport.hasRowsInWindow(
+                MilestoneExport.collectPlayerSnapshot(player.getUUID(), playerName, pd), options, now);
         try {
             String relPath = MilestoneExport.exportPlayer(dir, player.getUUID(), playerName, pd,
-                    options, Instant.now(), Config.displayTimeZone());
-            return send(ctx, ServerLang.tr(player, exportDoneKey(options), relPath));
+                    options, now, zone);
+            return send(ctx, ServerLang.tr(player, exportDoneKey(options, empty), relPath));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Export failed", e);
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.export_failed"));
@@ -3830,6 +3840,9 @@ public final class MilestoneCommands {
                             "updated", stats.updatedRecords()));
             return send(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_done",
                     fileName, stats.addedTargets(), stats.updatedRecords()));
+        } catch (MilestoneExport.AnonymizedExportRejectedException e) {
+            return fail(ctx, ServerLang.tr(player,
+                    "message.itemmilestonelog.export_anonymized_reject_import", fileName));
         } catch (IllegalArgumentException e) {
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_invalid_format", fileName));
         } catch (IOException e) {
@@ -3850,9 +3863,16 @@ public final class MilestoneCommands {
         MinecraftServer server = source.getServer();
         MilestoneData data = MilestoneData.get(server);
         Path dir = MilestoneExport.exportsDir(server);
+        Instant now = Instant.now();
+        ZoneId zone = Config.displayTimeZone();
+        boolean empty = !MilestoneExport.hasRowsInWindow(
+                MilestoneExport.collectAllPlayerSnapshots(data), options, now);
         try {
-            String relPath = MilestoneExport.exportAll(dir, data, options, Instant.now(), Config.displayTimeZone());
-            return send(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportall_done",
+            String relPath = MilestoneExport.exportAll(dir, data, options, now, zone);
+            return send(ctx, ServerLang.tr(source,
+                    empty && options.sinceDays() > 0
+                            ? "message.itemmilestonelog.export_since_empty"
+                            : "message.itemmilestonelog.exportall_done",
                     data.allPlayers().size(), relPath));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Export-all failed", e);
@@ -3882,10 +3902,14 @@ public final class MilestoneCommands {
         MilestoneData.PlayerData pd = data.playerOrNull(player.getUUID());
         String playerName = player.getGameProfile().name();
         Path dir = MilestoneExport.exportsDir(player.level().getServer());
+        Instant now = Instant.now();
+        ZoneId zone = Config.displayTimeZone();
+        boolean empty = !MilestoneExport.hasRowsInWindow(
+                MilestoneExport.collectPlayerSnapshot(player.getUUID(), playerName, pd), options, now);
         try {
             String relPath = MilestoneExport.exportPlayerHtml(dir, player.getUUID(), playerName, pd, data,
-                    options, Instant.now(), Config.displayTimeZone());
-            return send(ctx, ServerLang.tr(player, exportDoneKey(options), relPath));
+                    options, now, zone);
+            return send(ctx, ServerLang.tr(player, exportDoneKey(options, empty), relPath));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] HTML export failed", e);
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.export_failed"));
@@ -3904,9 +3928,16 @@ public final class MilestoneCommands {
         MinecraftServer server = source.getServer();
         MilestoneData data = MilestoneData.get(server);
         Path dir = MilestoneExport.exportsDir(server);
+        Instant now = Instant.now();
+        ZoneId zone = Config.displayTimeZone();
+        boolean empty = !MilestoneExport.hasRowsInWindow(
+                MilestoneExport.collectAllPlayerSnapshots(data), options, now);
         try {
-            String relPath = MilestoneExport.exportAllHtml(dir, data, options, Instant.now(), Config.displayTimeZone());
-            return send(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportall_done",
+            String relPath = MilestoneExport.exportAllHtml(dir, data, options, now, zone);
+            return send(ctx, ServerLang.tr(source,
+                    empty && options.sinceDays() > 0
+                            ? "message.itemmilestonelog.export_since_empty"
+                            : "message.itemmilestonelog.exportall_done",
                     data.allPlayers().size(), relPath));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] HTML export-all failed", e);
@@ -3927,10 +3958,14 @@ public final class MilestoneCommands {
         MilestoneData.PlayerData pd = data.playerOrNull(player.getUUID());
         String playerName = player.getGameProfile().name();
         Path dir = MilestoneExport.exportsDir(player.level().getServer());
+        Instant now = Instant.now();
+        ZoneId zone = Config.displayTimeZone();
+        boolean empty = !MilestoneExport.hasRowsInWindow(
+                MilestoneExport.collectPlayerSnapshot(player.getUUID(), playerName, pd), options, now);
         try {
             String relPath = MilestoneExport.exportPlayerCsv(dir, player.getUUID(), playerName, pd, data,
-                    options, Config.displayTimeZone());
-            return send(ctx, ServerLang.tr(player, exportDoneKey(options), relPath));
+                    options, now, zone);
+            return send(ctx, ServerLang.tr(player, exportDoneKey(options, empty), relPath));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] CSV export failed", e);
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.export_failed"));
@@ -3949,9 +3984,16 @@ public final class MilestoneCommands {
         MinecraftServer server = source.getServer();
         MilestoneData data = MilestoneData.get(server);
         Path dir = MilestoneExport.exportsDir(server);
+        Instant now = Instant.now();
+        ZoneId zone = Config.displayTimeZone();
+        boolean empty = !MilestoneExport.hasRowsInWindow(
+                MilestoneExport.collectAllPlayerSnapshots(data), options, now);
         try {
-            String relPath = MilestoneExport.exportAllCsv(dir, data, options, Config.displayTimeZone());
-            return send(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportall_done",
+            String relPath = MilestoneExport.exportAllCsv(dir, data, options, now, zone);
+            return send(ctx, ServerLang.tr(source,
+                    empty && options.sinceDays() > 0
+                            ? "message.itemmilestonelog.export_since_empty"
+                            : "message.itemmilestonelog.exportall_done",
                     data.allPlayers().size(), relPath));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] CSV export-all failed", e);
@@ -6615,6 +6657,9 @@ public final class MilestoneCommands {
             return sendDryRun(ctx, fileName, new CommandAnalysisModel.ImportPreview(
                     targets, records, firsts,
                     plan.skippedEntries() + plan.worldFirstSkippedEntries()));
+        } catch (MilestoneExport.AnonymizedExportRejectedException e) {
+            return fail(ctx, ServerLang.tr(source,
+                    "message.itemmilestonelog.export_anonymized_reject_import", fileName));
         } catch (IllegalArgumentException e) {
             return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.import_invalid_format", fileName));
         } catch (java.io.IOException e) {
