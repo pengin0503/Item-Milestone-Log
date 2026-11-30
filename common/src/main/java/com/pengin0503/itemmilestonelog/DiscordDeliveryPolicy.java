@@ -1,7 +1,11 @@
 package com.pengin0503.itemmilestonelog;
 
+import com.pengin0503.itemmilestonelog.api.TargetKey;
+
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 import java.util.OptionalLong;
 
 /**
@@ -73,6 +77,67 @@ public final class DiscordDeliveryPolicy {
      */
     public static boolean shouldPostToDiscord(boolean allowDiscordOptOut, boolean excludeFromDiscord) {
         return !(allowDiscordOptOut && excludeFromDiscord);
+    }
+
+    /**
+     * F-150-103 / F-150-104 (D-150-301): single shared {@link TargetKey} matcher used by both the
+     * important-item highlight list and the exclude list.
+     *
+     * <p>An entry without an explicit {@code #count} matches every count for that item/tag ID;
+     * an entry with {@code #count} matches only that exact {@link TargetKey}. This keeps the
+     * optional count form from the spec meaningful without duplicating a regex or parser.
+     */
+    public static boolean matchesTarget(@Nullable TargetKey target, @Nullable String configuredEntry) {
+        if (target == null || configuredEntry == null) {
+            return false;
+        }
+        String raw = configuredEntry.trim();
+        TargetKey parsed = TargetKey.tryParseNormalized(raw, true, true);
+        if (parsed == null || !parsed.itemId().equals(target.itemId())) {
+            return false;
+        }
+        boolean countSpecified = raw.indexOf('#', 1) >= 0;
+        return !countSpecified || parsed.count() == target.count();
+    }
+
+    /** Returns {@code true} if any configured entry matches {@code target}. */
+    public static boolean matchesAnyTarget(@Nullable TargetKey target, @Nullable List<? extends String> configuredEntries) {
+        if (target == null || configuredEntries == null) {
+            return false;
+        }
+        for (String entry : configuredEntries) {
+            if (matchesTarget(target, entry)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * F-150-104 (N201): the fourth gate, applied after opt-out/scope/silent. World-first records
+     * are never dropped by the exclude list.
+     */
+    public static boolean isExcluded(
+            boolean worldFirst,
+            @Nullable TargetKey target,
+            @Nullable List<? extends String> excludeTargets) {
+        return !worldFirst && matchesAnyTarget(target, excludeTargets);
+    }
+
+    /**
+     * F-150-103 (N34): normal single records matching an important target get the highlight.
+     * World-first posts keep their shipped colour and are never highlighted.
+     */
+    public static boolean isHighlighted(
+            boolean worldFirst,
+            @Nullable TargetKey target,
+            @Nullable List<? extends String> highlightTargets) {
+        return !worldFirst && matchesAnyTarget(target, highlightTargets);
+    }
+
+    /** Grouped posts containing a world first keep the shipped colour even when an entry matches. */
+    public static boolean shouldHighlightGrouped(boolean anyWorldFirst, boolean anyMatch) {
+        return !anyWorldFirst && anyMatch;
     }
 
     private static boolean isNonNegativeDecimal(String value) {

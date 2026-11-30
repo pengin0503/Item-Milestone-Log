@@ -29,6 +29,14 @@ public final class NotificationGrouping {
     /** Longest supported shared notification window (in-game and Discord). */
     public static final int MAX_WINDOW_TICKS = 20;
 
+    /**
+     * F-150-102 (N33): clamps {@code discordMaxTargetsPerPost} to the existing hard line cap.
+     * It can only make one post smaller, never raise {@link #DISCORD_MAX_LINES}.
+     */
+    public static int normalizeDiscordMaxTargets(int maxTargetsPerPost) {
+        return Math.max(1, Math.min(DISCORD_MAX_LINES, maxTargetsPerPost));
+    }
+
     public enum SendMode {
         NONE,
         INDIVIDUAL,

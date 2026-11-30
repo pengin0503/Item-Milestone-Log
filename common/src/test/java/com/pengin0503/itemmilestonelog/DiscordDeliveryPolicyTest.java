@@ -1,7 +1,9 @@
 package com.pengin0503.itemmilestonelog;
 
+import com.pengin0503.itemmilestonelog.api.TargetKey;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.OptionalLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,6 +127,43 @@ class DiscordDeliveryPolicyTest {
         assertTrue(DiscordDeliveryPolicy.shouldPostToDiscord(true, false));
         assertFalse(DiscordDeliveryPolicy.shouldPostToDiscord(true, true));
         assertTrue(DiscordDeliveryPolicy.shouldPostToDiscord(false, false));
+        assertTrue(DiscordDeliveryPolicy.shouldPostToDiscord(false, true));
+    }
+
+    @Test
+    void discordTargetMatcherSharesHighlightAndExcludeSemantics() {
+        TargetKey diamond = TargetKey.of("minecraft:diamond");
+        TargetKey diamond100 = TargetKey.of("minecraft:diamond", 100);
+        TargetKey netherite5 = TargetKey.of("minecraft:netherite_ingot", 5);
+        TargetKey netherite1 = TargetKey.of("minecraft:netherite_ingot");
+        List<String> configured = List.of("minecraft:diamond", "minecraft:netherite_ingot#5");
+
+        // An entry without #count matches every count; an explicit #count matches only that key.
+        assertTrue(DiscordDeliveryPolicy.matchesTarget(diamond, "minecraft:diamond"));
+        assertTrue(DiscordDeliveryPolicy.matchesTarget(diamond100, "minecraft:diamond"));
+        assertTrue(DiscordDeliveryPolicy.matchesTarget(netherite5, "minecraft:netherite_ingot#5"));
+        assertFalse(DiscordDeliveryPolicy.matchesTarget(netherite1, "minecraft:netherite_ingot#5"));
+        assertFalse(DiscordDeliveryPolicy.matchesTarget(diamond, "minecraft:air"));
+        assertFalse(DiscordDeliveryPolicy.matchesTarget(diamond, "not a valid id"));
+        assertFalse(DiscordDeliveryPolicy.matchesAnyTarget(null, configured));
+
+        // Highlight: matching normal records only; world-first posts are never highlighted.
+        assertTrue(DiscordDeliveryPolicy.isHighlighted(false, diamond100, configured));
+        assertFalse(DiscordDeliveryPolicy.isHighlighted(true, diamond100, configured));
+        assertFalse(DiscordDeliveryPolicy.isHighlighted(false, TargetKey.of("minecraft:coal"), configured));
+
+        // Exclude: matching normal records only; world-first records survive the filter.
+        assertTrue(DiscordDeliveryPolicy.isExcluded(false, diamond, List.of("minecraft:diamond")));
+        assertFalse(DiscordDeliveryPolicy.isExcluded(true, diamond, List.of("minecraft:diamond")));
+        assertFalse(DiscordDeliveryPolicy.isExcluded(false, diamond, List.of()));
+
+        // Grouped: a world-first entry keeps the shipped colour even when another entry matches.
+        assertTrue(DiscordDeliveryPolicy.shouldHighlightGrouped(false, true));
+        assertFalse(DiscordDeliveryPolicy.shouldHighlightGrouped(true, true));
+        assertFalse(DiscordDeliveryPolicy.shouldHighlightGrouped(false, false));
+
+        // Opt-out remains the first gate, unaffected by the new lists.
+        assertFalse(DiscordDeliveryPolicy.shouldPostToDiscord(true, true));
         assertTrue(DiscordDeliveryPolicy.shouldPostToDiscord(false, true));
     }
 }

@@ -56,6 +56,8 @@ public final class DiscordNotifier {
     static final int COLOR_NORMAL = 0x3498DB;
     static final int COLOR_WORLD_FIRST = 0xF1C40F;
     static final int COLOR_PRESET_COMPLETED = 0x2ECC71;
+    /** F-150-103 (N34): colour for normal record posts matching an important target. */
+    static final int COLOR_HIGHLIGHTED = 0xE67E22;
 
     /** Discord Execute Webhook message flag: suppress push and desktop notifications (F53). */
     static final int SUPPRESS_NOTIFICATIONS = 1 << 12;
@@ -256,6 +258,13 @@ public final class DiscordNotifier {
         if (!shouldPostToDiscord(playerData)) {
             return;
         }
+        // F-150-104 (N201): fourth gate, immediately after the existing opt-out gate and before
+        // routing. World-first records are never excluded.
+        if (DiscordDeliveryPolicy.isExcluded(worldFirst, target, Config.discordExcludeTargets())) {
+            return;
+        }
+        boolean highlighted = DiscordDeliveryPolicy.isHighlighted(
+                worldFirst, target, Config.discordHighlightTargets());
         notifyMilestone(
                 Config.ALLOW_DISCORD_OPT_OUT.get(),
                 playerData,
@@ -272,6 +281,8 @@ public final class DiscordNotifier {
                 Config.DISCORD_USE_EMBEDS.get(),
                 Config.DISCORD_LANGUAGE.get(),
                 Config.discordSilentRecords(),
+                highlighted,
+                Config.discordMentionMode(),
                 msg -> ItemMilestoneLog.LOGGER.warn(msg),
                 DiscordNotifier::enqueueSend);
     }
@@ -341,6 +352,32 @@ public final class DiscordNotifier {
             boolean silentRecords,
             Consumer<String> warnLogger,
             DestinationSender sender) {
+        return notifyMilestone(
+                allowDiscordOptOut, playerData, mainConfiguredUrl, worldFirstConfiguredUrl, envLookup,
+                notifyScope, playerName, target, itemDisplayNameResolver, record, worldFirst, zone,
+                useEmbeds, language, silentRecords, false, DiscordMentionPolicy.NONE, warnLogger, sender);
+    }
+
+    static boolean notifyMilestone(
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            @Nullable String mainConfiguredUrl,
+            @Nullable String worldFirstConfiguredUrl,
+            Function<String, String> envLookup,
+            String notifyScope,
+            String playerName,
+            TargetKey target,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean silentRecords,
+            boolean highlighted,
+            String mentionMode,
+            Consumer<String> warnLogger,
+            DestinationSender sender) {
         if (!shouldPostToDiscord(allowDiscordOptOut, playerData)) {
             return false;
         }
@@ -370,7 +407,7 @@ public final class DiscordNotifier {
         boolean suppressNotifications = shouldSuppressRecordNotifications(silentRecords, worldFirst);
         String json = buildSinglePayloadJson(
                 playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
-                suppressNotifications);
+                suppressNotifications, highlighted, mentionMode);
         if (json.isEmpty()) {
             return false;
         }
@@ -392,6 +429,12 @@ public final class DiscordNotifier {
         if (!shouldPostToDiscord(playerData) || destination == null || destination.deliverableUri() == null) {
             return;
         }
+        // F-150-104 (N201): filter remains after the gate, even for a pre-routed batch.
+        if (DiscordDeliveryPolicy.isExcluded(worldFirst, target, Config.discordExcludeTargets())) {
+            return;
+        }
+        boolean highlighted = DiscordDeliveryPolicy.isHighlighted(
+                worldFirst, target, Config.discordHighlightTargets());
         notifyMilestoneToDestination(
                 Config.ALLOW_DISCORD_OPT_OUT.get(),
                 playerData,
@@ -404,6 +447,8 @@ public final class DiscordNotifier {
                 Config.DISCORD_USE_EMBEDS.get(),
                 Config.DISCORD_LANGUAGE.get(),
                 Config.discordSilentRecords(),
+                highlighted,
+                Config.discordMentionMode(),
                 destination,
                 DiscordNotifier::enqueueSend);
     }
@@ -427,6 +472,28 @@ public final class DiscordNotifier {
             boolean silentRecords,
             @Nullable DestinationResolution destination,
             DestinationSender sender) {
+        return notifyMilestoneToDestination(
+                allowDiscordOptOut, playerData, playerName, target, itemDisplayNameResolver, record,
+                worldFirst, zone, useEmbeds, language, silentRecords, false,
+                DiscordMentionPolicy.NONE, destination, sender);
+    }
+
+    static boolean notifyMilestoneToDestination(
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            TargetKey target,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean silentRecords,
+            boolean highlighted,
+            String mentionMode,
+            @Nullable DestinationResolution destination,
+            DestinationSender sender) {
         if (!shouldPostToDiscord(allowDiscordOptOut, playerData)
                 || destination == null || destination.deliverableUri() == null) {
             return false;
@@ -437,7 +504,7 @@ public final class DiscordNotifier {
         boolean suppressNotifications = shouldSuppressRecordNotifications(silentRecords, worldFirst);
         String json = buildSinglePayloadJson(
                 playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
-                suppressNotifications);
+                suppressNotifications, highlighted, mentionMode);
         if (json.isEmpty()) {
             return false;
         }
@@ -478,18 +545,63 @@ public final class DiscordNotifier {
                 || destination == null || destination.deliverableUri() == null) {
             return;
         }
+        // F-150-104 (N201): filter each entry after the gate; world-first entries remain.
+        List<MilestoneEntry> filtered = excludeEntries(entries, Config.discordExcludeTargets());
+        if (filtered.isEmpty()) {
+            return;
+        }
+        boolean anyWorldFirst = anyWorldFirst(filtered);
+        boolean highlighted = DiscordDeliveryPolicy.shouldHighlightGrouped(
+                anyWorldFirst, anyTargetMatches(filtered, Config.discordHighlightTargets()));
         notifyMilestonesGroupedToDestination(
                 Config.ALLOW_DISCORD_OPT_OUT.get(),
                 playerData,
                 playerName,
-                entries,
+                filtered,
                 Config.displayTimeZone(),
                 Config.DISCORD_USE_EMBEDS.get(),
                 Config.DISCORD_LANGUAGE.get(),
                 Config.discordSilentRecords(),
+                highlighted,
+                Config.discordMaxTargetsPerPost(),
+                Config.discordMentionMode(),
                 DiscordNotifier::serverItemDisplayName,
                 destination,
                 DiscordNotifier::enqueueSend);
+    }
+
+    private static List<MilestoneEntry> excludeEntries(List<MilestoneEntry> entries, List<String> excludeTargets) {
+        if (entries == null || entries.isEmpty() || excludeTargets == null || excludeTargets.isEmpty()) {
+            return entries != null ? entries : List.of();
+        }
+        List<MilestoneEntry> kept = new ArrayList<>(entries.size());
+        for (MilestoneEntry entry : entries) {
+            if (entry == null) {
+                continue;
+            }
+            if (!DiscordDeliveryPolicy.isExcluded(entry.worldFirst(), entry.target(), excludeTargets)) {
+                kept.add(entry);
+            }
+        }
+        return kept;
+    }
+
+    private static boolean anyWorldFirst(List<MilestoneEntry> entries) {
+        for (MilestoneEntry entry : entries) {
+            if (entry != null && entry.worldFirst()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean anyTargetMatches(List<MilestoneEntry> entries, List<String> configuredTargets) {
+        for (MilestoneEntry entry : entries) {
+            if (entry != null && DiscordDeliveryPolicy.matchesAnyTarget(entry.target(), configuredTargets)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -509,6 +621,27 @@ public final class DiscordNotifier {
             @Nullable Function<TargetKey, String> itemDisplayNameResolver,
             @Nullable DestinationResolution destination,
             DestinationSender sender) {
+        return notifyMilestonesGroupedToDestination(
+                allowDiscordOptOut, playerData, playerName, entries, zone, useEmbeds, language,
+                silentRecords, false, NotificationGrouping.DISCORD_MAX_LINES,
+                DiscordMentionPolicy.NONE, itemDisplayNameResolver, destination, sender);
+    }
+
+    static boolean notifyMilestonesGroupedToDestination(
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            List<MilestoneEntry> entries,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean silentRecords,
+            boolean highlighted,
+            int maxTargetsPerPost,
+            String mentionMode,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            @Nullable DestinationResolution destination,
+            DestinationSender sender) {
         if (!shouldPostToDiscord(allowDiscordOptOut, playerData)
                 || entries == null || entries.isEmpty()
                 || destination == null || destination.deliverableUri() == null) {
@@ -516,7 +649,8 @@ public final class DiscordNotifier {
         }
         boolean suppressNotifications = shouldSuppressGroupedNotifications(silentRecords, entries);
         String json = buildGroupedPayloadJson(
-                playerName, entries, zone, useEmbeds, language, itemDisplayNameResolver, suppressNotifications);
+                playerName, entries, zone, useEmbeds, language, itemDisplayNameResolver,
+                suppressNotifications, highlighted, maxTargetsPerPost, mentionMode);
         if (json.isEmpty()) {
             return false;
         }
@@ -587,6 +721,7 @@ public final class DiscordNotifier {
                 epochMillis,
                 Config.DISCORD_USE_EMBEDS.get(),
                 Config.DISCORD_LANGUAGE.get(),
+                Config.discordMentionMode(),
                 msg -> ItemMilestoneLog.LOGGER.warn(msg),
                 (uri, json) -> enqueueSend(DiscordRouting.Destination.MAIN, uri, json));
     }
@@ -609,6 +744,26 @@ public final class DiscordNotifier {
             String language,
             Consumer<String> warnLogger,
             BiConsumer<URI, String> sender) {
+        return notifyPresetCompletion(
+                notifyPresetCompletion, allowDiscordOptOut, playerData, configuredUrl, envLookup,
+                playerName, preset, epochMillis, useEmbeds, language, DiscordMentionPolicy.NONE,
+                warnLogger, sender);
+    }
+
+    static boolean notifyPresetCompletion(
+            boolean notifyPresetCompletion,
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            @Nullable String configuredUrl,
+            Function<String, String> envLookup,
+            String playerName,
+            @Nullable Presets.PresetDefinition preset,
+            long epochMillis,
+            boolean useEmbeds,
+            String language,
+            String mentionMode,
+            Consumer<String> warnLogger,
+            BiConsumer<URI, String> sender) {
         if (!notifyPresetCompletion || preset == null) {
             return false;
         }
@@ -619,7 +774,8 @@ public final class DiscordNotifier {
         if (uri == null) {
             return false;
         }
-        String json = buildPresetCompletionPayloadJson(playerName, preset, epochMillis, useEmbeds, language);
+        String json = buildPresetCompletionPayloadJson(
+                playerName, preset, epochMillis, useEmbeds, language, mentionMode);
         if (json.isEmpty()) {
             return false;
         }
@@ -662,19 +818,39 @@ public final class DiscordNotifier {
             boolean useEmbeds,
             String language,
             boolean suppressNotifications) {
+        return buildSinglePayloadJson(
+                playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
+                suppressNotifications, false, DiscordMentionPolicy.NONE);
+    }
+
+    static String buildSinglePayloadJson(
+            String playerName,
+            TargetKey target,
+            @Nullable String itemDisplayName,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean suppressNotifications,
+            boolean highlighted,
+            String mentionMode) {
         if (target == null || record == null) {
             return "";
         }
         boolean suppress = shouldSuppressRecordNotifications(suppressNotifications, worldFirst);
+        boolean highlight = !worldFirst && highlighted;
         if (useEmbeds) {
             String displayName = (itemDisplayName != null && !itemDisplayName.isEmpty())
                     ? itemDisplayName
                     : target.formatDisplayId();
-            return buildSingleEmbedJson(playerName, displayName, record, worldFirst, zone, language, suppress);
+            return buildSingleEmbedJson(
+                    playerName, displayName, record, worldFirst, zone, language, suppress, highlight, mentionMode);
         }
         return buildPlainTextJson(
-                buildSinglePlainTextContent(playerName, target, record, worldFirst, zone, language),
-                suppress);
+                buildSinglePlainTextContent(
+                        playerName, target, record, worldFirst, zone, language, highlight),
+                suppress, mentionMode);
     }
 
     static String buildSinglePlainTextContent(
@@ -684,6 +860,17 @@ public final class DiscordNotifier {
             boolean worldFirst,
             ZoneId zone,
             String language) {
+        return buildSinglePlainTextContent(playerName, target, record, worldFirst, zone, language, false);
+    }
+
+    static String buildSinglePlainTextContent(
+            String playerName,
+            TargetKey target,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            String language,
+            boolean highlighted) {
         String escapedName = TextEscaping.escapeDiscordMarkdown(playerName != null ? playerName : "");
         String escapedItem = TextEscaping.escapeDiscordMarkdown(target.formatDisplayId());
         String formattedTime = Playtime.formatRecord(record, zone);
@@ -691,7 +878,14 @@ public final class DiscordNotifier {
                 ? "discord.itemmilestonelog.world_first"
                 : "discord.itemmilestonelog.recorded";
         String content = ServerLang.formatForLang(language, key, escapedName, escapedItem, formattedTime);
+        if (highlighted) {
+            content = highlightMarker(language) + content;
+        }
         return TextEscaping.truncateUtf16(content, PLAIN_CONTENT_MAX_CHARS);
+    }
+
+    private static String highlightMarker(String language) {
+        return ServerLang.formatForLang(language, "message.itemmilestonelog.discord_highlight_marker");
     }
 
     static String buildSingleEmbedJson(
@@ -712,6 +906,21 @@ public final class DiscordNotifier {
             ZoneId zone,
             String language,
             boolean suppressNotifications) {
+        return buildSingleEmbedJson(
+                playerName, itemDisplayName, record, worldFirst, zone, language, suppressNotifications,
+                false, DiscordMentionPolicy.NONE);
+    }
+
+    static String buildSingleEmbedJson(
+            String playerName,
+            String itemDisplayName,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            String language,
+            boolean suppressNotifications,
+            boolean highlighted,
+            String mentionMode) {
         String safeName = playerName != null ? playerName : "";
         String safeItem = itemDisplayName != null ? itemDisplayName : "";
         String escapedName = TextEscaping.escapeDiscordMarkdown(safeName);
@@ -724,10 +933,12 @@ public final class DiscordNotifier {
         String description = TextEscaping.truncateUtf16(
                 ServerLang.formatForLang(language, descKey, escapedName, escapedItem),
                 EMBED_DESCRIPTION_MAX_CHARS);
-        int color = worldFirst ? COLOR_WORLD_FIRST : COLOR_NORMAL;
+        int color = worldFirst ? COLOR_WORLD_FIRST
+                : (highlighted ? COLOR_HIGHLIGHTED : COLOR_NORMAL);
 
         JsonObject embed = buildRecordEmbed(title, description, color, safeName, record, zone, language);
-        return buildEmbedsJson(embed, shouldSuppressRecordNotifications(suppressNotifications, worldFirst));
+        return buildEmbedsJson(
+                embed, shouldSuppressRecordNotifications(suppressNotifications, worldFirst), mentionMode);
     }
 
     /**
@@ -764,18 +975,39 @@ public final class DiscordNotifier {
             String language,
             @Nullable Function<TargetKey, String> itemDisplayNameResolver,
             boolean suppressNotifications) {
+        return buildGroupedPayloadJson(
+                playerName, entries, zone, useEmbeds, language, itemDisplayNameResolver,
+                suppressNotifications, false, NotificationGrouping.DISCORD_MAX_LINES,
+                DiscordMentionPolicy.NONE);
+    }
+
+    static String buildGroupedPayloadJson(
+            String playerName,
+            List<MilestoneEntry> entries,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            boolean suppressNotifications,
+            boolean highlighted,
+            int maxTargetsPerPost,
+            String mentionMode) {
         if (entries == null || entries.isEmpty()) {
             return "";
         }
         boolean suppress = shouldSuppressGroupedNotifications(suppressNotifications, entries);
+        boolean highlight = DiscordDeliveryPolicy.shouldHighlightGrouped(anyWorldFirst(entries), highlighted);
         if (useEmbeds) {
-            return buildGroupedEmbedJson(playerName, entries, zone, language, itemDisplayNameResolver, suppress);
+            return buildGroupedEmbedJson(
+                    playerName, entries, zone, language, itemDisplayNameResolver, suppress,
+                    highlight, maxTargetsPerPost, mentionMode);
         }
-        String content = buildGroupedPlainTextContent(playerName, entries, zone, language);
+        String content = buildGroupedPlainTextContent(
+                playerName, entries, zone, language, highlight, maxTargetsPerPost);
         if (content.isEmpty()) {
             return "";
         }
-        return buildPlainTextJson(content, suppress);
+        return buildPlainTextJson(content, suppress, mentionMode);
     }
 
     static String buildGroupedPlainTextContent(
@@ -783,6 +1015,17 @@ public final class DiscordNotifier {
             List<MilestoneEntry> entries,
             ZoneId zone,
             String language) {
+        return buildGroupedPlainTextContent(
+                playerName, entries, zone, language, false, NotificationGrouping.DISCORD_MAX_LINES);
+    }
+
+    static String buildGroupedPlainTextContent(
+            String playerName,
+            List<MilestoneEntry> entries,
+            ZoneId zone,
+            String language,
+            boolean highlighted,
+            int maxTargetsPerPost) {
         if (entries == null || entries.isEmpty()) {
             return "";
         }
@@ -798,12 +1041,13 @@ public final class DiscordNotifier {
                     : "discord.itemmilestonelog.group_line";
             itemLines.add(ServerLang.formatForLang(language, lineKey, escapedItem));
         }
-        return NotificationGrouping.assembleDiscordBody(
+        String body = NotificationGrouping.assembleDiscordBody(
                 header,
                 itemLines,
                 remaining -> ServerLang.formatForLang(language, "discord.itemmilestonelog.digest.more", remaining),
-                NotificationGrouping.DISCORD_MAX_LINES,
+                NotificationGrouping.normalizeDiscordMaxTargets(maxTargetsPerPost),
                 PLAIN_CONTENT_MAX_CHARS);
+        return highlighted ? highlightMarker(language) + body : body;
     }
 
     static String buildGroupedEmbedJson(
@@ -822,6 +1066,21 @@ public final class DiscordNotifier {
             String language,
             @Nullable Function<TargetKey, String> itemDisplayNameResolver,
             boolean suppressNotifications) {
+        return buildGroupedEmbedJson(
+                playerName, entries, zone, language, itemDisplayNameResolver, suppressNotifications,
+                false, NotificationGrouping.DISCORD_MAX_LINES, DiscordMentionPolicy.NONE);
+    }
+
+    static String buildGroupedEmbedJson(
+            String playerName,
+            List<MilestoneEntry> entries,
+            ZoneId zone,
+            String language,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            boolean suppressNotifications,
+            boolean highlighted,
+            int maxTargetsPerPost,
+            String mentionMode) {
         if (entries == null || entries.isEmpty()) {
             return "";
         }
@@ -855,13 +1114,14 @@ public final class DiscordNotifier {
                 null,
                 itemLines,
                 remaining -> ServerLang.formatForLang(language, "discord.itemmilestonelog.digest.more", remaining),
-                NotificationGrouping.DISCORD_MAX_LINES,
+                NotificationGrouping.normalizeDiscordMaxTargets(maxTargetsPerPost),
                 EMBED_DESCRIPTION_MAX_CHARS);
-        int color = anyWorldFirst ? COLOR_WORLD_FIRST : COLOR_NORMAL;
+        int color = anyWorldFirst ? COLOR_WORLD_FIRST
+                : (highlighted ? COLOR_HIGHLIGHTED : COLOR_NORMAL);
 
         JsonObject embed = buildRecordEmbed(
                 title, description, color, safeName, entries.get(0).record(), zone, language);
-        return buildEmbedsJson(embed, suppressNotifications && !anyWorldFirst);
+        return buildEmbedsJson(embed, suppressNotifications && !anyWorldFirst, mentionMode);
     }
 
     private static JsonObject buildRecordEmbed(
@@ -914,15 +1174,17 @@ public final class DiscordNotifier {
     }
 
     static String buildPlainTextJson(String content) {
-        return buildPlainTextJson(content, false);
+        return buildPlainTextJson(content, false, DiscordMentionPolicy.NONE);
     }
 
     static String buildPlainTextJson(String content, boolean suppressNotifications) {
+        return buildPlainTextJson(content, suppressNotifications, DiscordMentionPolicy.NONE);
+    }
+
+    static String buildPlainTextJson(String content, boolean suppressNotifications, String mentionMode) {
         JsonObject body = new JsonObject();
         body.addProperty("content", TextEscaping.truncateUtf16(content != null ? content : "", PLAIN_CONTENT_MAX_CHARS));
-        JsonObject allowedMentions = new JsonObject();
-        allowedMentions.add("parse", new JsonArray());
-        body.add("allowed_mentions", allowedMentions);
+        body.add("allowed_mentions", allowedMentions(mentionMode));
         if (suppressNotifications) {
             body.addProperty("flags", SUPPRESS_NOTIFICATIONS);
         }
@@ -930,21 +1192,33 @@ public final class DiscordNotifier {
     }
 
     static String buildEmbedsJson(JsonObject embed) {
-        return buildEmbedsJson(embed, false);
+        return buildEmbedsJson(embed, false, DiscordMentionPolicy.NONE);
     }
 
     static String buildEmbedsJson(JsonObject embed, boolean suppressNotifications) {
+        return buildEmbedsJson(embed, suppressNotifications, DiscordMentionPolicy.NONE);
+    }
+
+    static String buildEmbedsJson(JsonObject embed, boolean suppressNotifications, String mentionMode) {
         JsonObject body = new JsonObject();
         JsonArray embeds = new JsonArray();
         embeds.add(embed);
         body.add("embeds", embeds);
-        JsonObject allowedMentions = new JsonObject();
-        allowedMentions.add("parse", new JsonArray());
-        body.add("allowed_mentions", allowedMentions);
+        body.add("allowed_mentions", allowedMentions(mentionMode));
         if (suppressNotifications) {
             body.addProperty("flags", SUPPRESS_NOTIFICATIONS);
         }
         return body.toString();
+    }
+
+    private static JsonObject allowedMentions(String mentionMode) {
+        JsonObject allowedMentions = new JsonObject();
+        JsonArray parse = new JsonArray();
+        for (String token : DiscordMentionPolicy.allowedMentionParse(mentionMode)) {
+            parse.add(token);
+        }
+        allowedMentions.add("parse", parse);
+        return allowedMentions;
     }
 
     /**
@@ -974,13 +1248,25 @@ public final class DiscordNotifier {
             long epochMillis,
             boolean useEmbeds,
             String language) {
+        return buildPresetCompletionPayloadJson(
+                playerName, preset, epochMillis, useEmbeds, language, DiscordMentionPolicy.NONE);
+    }
+
+    static String buildPresetCompletionPayloadJson(
+            String playerName,
+            @Nullable Presets.PresetDefinition preset,
+            long epochMillis,
+            boolean useEmbeds,
+            String language,
+            String mentionMode) {
         if (preset == null) {
             return "";
         }
         if (useEmbeds) {
-            return buildPresetCompletionEmbedJson(playerName, preset, epochMillis, language);
+            return buildPresetCompletionEmbedJson(playerName, preset, epochMillis, language, mentionMode);
         }
-        return buildPlainTextJson(buildPresetCompletionPlainTextContent(playerName, preset, language));
+        return buildPlainTextJson(
+                buildPresetCompletionPlainTextContent(playerName, preset, language), false, mentionMode);
     }
 
     static String buildPresetCompletionPlainTextContent(
@@ -1003,6 +1289,16 @@ public final class DiscordNotifier {
             @Nullable Presets.PresetDefinition preset,
             long epochMillis,
             String language) {
+        return buildPresetCompletionEmbedJson(
+                playerName, preset, epochMillis, language, DiscordMentionPolicy.NONE);
+    }
+
+    static String buildPresetCompletionEmbedJson(
+            String playerName,
+            @Nullable Presets.PresetDefinition preset,
+            long epochMillis,
+            String language,
+            String mentionMode) {
         if (preset == null) {
             return "";
         }
@@ -1029,7 +1325,7 @@ public final class DiscordNotifier {
         if (epochMillis > 0L) {
             embed.addProperty("timestamp", Instant.ofEpochMilli(epochMillis).toString());
         }
-        return buildEmbedsJson(embed);
+        return buildEmbedsJson(embed, false, mentionMode);
     }
 
     /**
@@ -1217,7 +1513,8 @@ public final class DiscordNotifier {
             return new ManualDigestResult(0, false, true);
         }
         String json = buildDigestPayloadJson(
-                entries, clampedDays, zone, nowMillis, useEmbeds, language, itemDisplayNameResolver);
+                entries, clampedDays, zone, nowMillis, useEmbeds, language, itemDisplayNameResolver,
+                Config.discordMentionMode());
         if (json.isEmpty()) {
             data.setLastDigestEpochMillis(nowMillis);
             return new ManualDigestResult(entries.size(), false, true);
@@ -1282,6 +1579,20 @@ public final class DiscordNotifier {
             boolean useEmbeds,
             String language,
             @Nullable Function<TargetKey, String> itemDisplayNameResolver) {
+        return buildDigestPayloadJson(
+                entries, intervalDays, zone, nowMillis, useEmbeds, language, itemDisplayNameResolver,
+                DiscordMentionPolicy.NONE);
+    }
+
+    static String buildDigestPayloadJson(
+            List<DiscordDigestLogic.DigestEntry> entries,
+            int intervalDays,
+            ZoneId zone,
+            long nowMillis,
+            boolean useEmbeds,
+            String language,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            String mentionMode) {
         if (entries == null || entries.isEmpty()) {
             return "";
         }
@@ -1326,10 +1637,10 @@ public final class DiscordNotifier {
             if (nowMillis > 0L) {
                 embed.addProperty("timestamp", Instant.ofEpochMilli(nowMillis).toString());
             }
-            return buildEmbedsJson(embed);
+            return buildEmbedsJson(embed, false, mentionMode);
         }
         String content = DiscordDigestLogic.assemblePlainText(title, lines, moreFormatter);
-        return buildPlainTextJson(content);
+        return buildPlainTextJson(content, false, mentionMode);
     }
 
     /**
