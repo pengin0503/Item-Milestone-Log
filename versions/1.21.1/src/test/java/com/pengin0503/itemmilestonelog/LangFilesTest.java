@@ -295,6 +295,44 @@ class LangFilesTest {
         assertEquals("ja", ja.get("html.itemmilestonelog.lang"));
     }
 
+    @Test
+    void step7Pr4ExportKeysExistInBothLanguagesWithMatchingSlots() throws Exception {
+        Map<String, String> en = read("en_us");
+        Map<String, String> ja = read("ja_jp");
+        Map<String, Integer> expectedSlots = Map.ofEntries(
+                Map.entry("message.itemmilestonelog.help.exportmd", 0),
+                Map.entry("message.itemmilestonelog.help.exportmdall", 0),
+                Map.entry("message.itemmilestonelog.exportmd_done", 1),
+                Map.entry("message.itemmilestonelog.exportmd_failed", 0),
+                Map.entry("message.itemmilestonelog.help.exporthtml_preset", 0),
+                Map.entry("message.itemmilestonelog.exporthtml_preset_written", 1),
+                Map.entry("message.itemmilestonelog.exporthtml_preset_bundle", 1),
+                Map.entry("message.itemmilestonelog.help.exportmatrix", 0),
+                Map.entry("message.itemmilestonelog.exportmatrix_done", 3),
+                Map.entry("message.itemmilestonelog.exportmatrix_failed", 0),
+                Map.entry("message.itemmilestonelog.exportmatrix_empty", 0),
+                Map.entry("message.itemmilestonelog.help.export_variant", 0),
+                Map.entry("message.itemmilestonelog.export_variant_invalid", 1),
+                Map.entry("message.itemmilestonelog.export_variant_done", 1),
+                Map.entry("message.itemmilestonelog.export_strict_error", 1),
+                Map.entry("message.itemmilestonelog.export_strict_done", 1),
+                Map.entry("message.itemmilestonelog.help.import_csv", 0),
+                Map.entry("message.itemmilestonelog.importcsv_done", 2),
+                Map.entry("message.itemmilestonelog.importcsv_invalid_row", 2),
+                Map.entry("message.itemmilestonelog.importcsv_limit", 2));
+        for (Map.Entry<String, Integer> expected : expectedSlots.entrySet()) {
+            String key = expected.getKey();
+            assertNotNull(en.get(key), "Missing en_us key: " + key);
+            assertNotNull(ja.get(key), "Missing ja_jp key: " + key);
+            assertFalse(en.get(key).isBlank(), "Blank en_us value: " + key);
+            assertFalse(ja.get(key).isBlank(), "Blank ja_jp value: " + key);
+            assertEquals(expected.getValue().intValue(), extractFormatSlots(key + " (en)", en.get(key)).size());
+            assertEquals(expected.getValue().intValue(), extractFormatSlots(key + " (ja)", ja.get(key)).size());
+            assertEquals(extractFormatSlots(key, en.get(key)), extractFormatSlots(key, ja.get(key)),
+                    "placeholder slots differ for " + key);
+        }
+    }
+
     private static void validateLanguageAgainstEnglish(
             String language,
             Map<String, String> en,

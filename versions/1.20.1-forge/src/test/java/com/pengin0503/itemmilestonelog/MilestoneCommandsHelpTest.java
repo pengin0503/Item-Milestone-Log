@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MilestoneCommandsHelpTest {
     private static final Set<String> ADMIN_ONLY = Set.of(
-            "exportall", "exporthtmlall", "exportcsvall", "importall",
+            "exportall", "exporthtmlall", "exportcsvall", "importall", "exportmdall", "exportmatrix",
             "admin", "prunedata", "renameitem", "renametag", "discordtest", "doctor", "discordstatus", "backup");
 
     private static CommandDispatcher<CommandSourceStack> buildDispatcher(Predicate<CommandSourceStack> adminRequirement) {
@@ -1122,13 +1122,16 @@ class MilestoneCommandsHelpTest {
                 // PR-4: sub-literal descriptions; `firstshistorytag` is a real top-level ENTRY.
                 "message.itemmilestonelog.help.firsts_history",
                 "message.itemmilestonelog.help.preset_edit",
-                // step 7 PR-1 (F-150-88/89): export child literals have no top-level help entries.
+                // step 7 PR-1/PR-4: export child literals have no top-level help entries.
                 "message.itemmilestonelog.help.export_since",
                 "message.itemmilestonelog.help.export_anonymized",
-                "message.itemmilestonelog.help.export_snapshot");
+                "message.itemmilestonelog.help.export_snapshot",
+                "message.itemmilestonelog.help.export_variant",
+                "message.itemmilestonelog.help.exporthtml_preset",
+                "message.itemmilestonelog.help.import_csv");
         actualHelpKeys.removeAll(auxiliaryHelpKeys);
         assertEquals(expectedHelpKeys, actualHelpKeys,
-                "en_us.json help.* keys must match CommandHelp.ENTRIES plus PR-1 and PR-2 auxiliary keys");
+                "en_us.json help.* keys must match CommandHelp.ENTRIES plus PR-1/PR-4 auxiliary keys");
     }
 
     @Test
@@ -1567,7 +1570,7 @@ class MilestoneCommandsHelpTest {
     }
 
     @Test
-    void exportLiteralsKeepTheirBareUsageAndGainOnlyThreeOptionChildren() {
+    void exportLiteralsKeepTheirBareUsageAndGainPr4Children() {
         CommandDispatcher<CommandSourceStack> op = buildDispatcher(src -> true);
         CommandNode<CommandSourceStack> root = op.getRoot().getChild("milestonelog");
         assertNotNull(root);
@@ -1580,7 +1583,14 @@ class MilestoneCommandsHelpTest {
             for (CommandNode<CommandSourceStack> child : node.getChildren()) {
                 children.add(child.getName());
             }
-            assertEquals(new TreeSet<>(List.of("since", "anonymized", "snapshot")), children, name);
+            Set<String> expected = new TreeSet<>(List.of("since", "anonymized", "snapshot", "variant"));
+            if ("exporthtml".equals(name)) {
+                expected.add("preset");
+            }
+            if ("exportcsv".equals(name) || "exportcsvall".equals(name)) {
+                expected.add("status");
+            }
+            assertEquals(expected, children, name);
             CommandNode<CommandSourceStack> days = node.getChild("since").getChild("days");
             assertNotNull(days, name + " since must take a days argument");
             assertTrue(days instanceof ArgumentCommandNode<?, ?>

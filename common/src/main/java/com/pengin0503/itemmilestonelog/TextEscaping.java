@@ -63,6 +63,36 @@ public final class TextEscaping {
     }
 
     /**
+     * Escapes one Markdown table cell (F-150-97): backslash, pipe, backtick and CR/LF are neutralized
+     * so an external name can never break the table row or inject a code span.
+     */
+    public static String escapeMarkdownTableField(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        boolean pendingBreak = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\r' || c == '\n') {
+                if (!pendingBreak) {
+                    sb.append(' ');
+                }
+                pendingBreak = true;
+                continue;
+            }
+            pendingBreak = false;
+            switch (c) {
+                case '\\' -> sb.append("\\\\");
+                case '|' -> sb.append("\\|");
+                case '`' -> sb.append("\\`");
+                default -> sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
      * Truncates {@code value} to at most {@code maxLength} UTF-16 code units without splitting
      * a UTF-16 surrogate pair.
      */
@@ -111,7 +141,12 @@ public final class TextEscaping {
      * single quote.
      */
     public static String escapeCsvTextCell(String value) {
-        return escapeCsvCell(value, true);
+        return escapeCsvCell(value, true, ',');
+    }
+
+    /** RFC 4180 text cell with a configurable delimiter (TSV support, F-150-101). */
+    public static String escapeCsvTextCell(String value, char delimiter) {
+        return escapeCsvCell(value, true, delimiter);
     }
 
     /**
@@ -119,7 +154,7 @@ public final class TextEscaping {
      * (intended for trusted numeric/boolean columns).
      */
     public static String escapeCsvRawCell(String value) {
-        return escapeCsvCell(value, false);
+        return escapeCsvCell(value, false, ',');
     }
 
     /**
@@ -127,10 +162,14 @@ public final class TextEscaping {
      *
      * @param value             cell text ({@code null} is treated as empty string)
      * @param neutralizeFormula when {@code true}, values starting with {@code =}, {@code +},
-     *                          {@code -}, {@code @}, {@code \t}, or {@code \r} are prefixed
-     *                          with {@code '}
+     *                          {@code -}, {@code @}, tab, or CR are prefixed with {@code '}
      */
     public static String escapeCsvCell(String value, boolean neutralizeFormula) {
+        return escapeCsvCell(value, neutralizeFormula, ',');
+    }
+
+    /** RFC 4180 cell with a configurable delimiter: {@code ,} keeps the shipped byte shape. */
+    public static String escapeCsvCell(String value, boolean neutralizeFormula, char delimiter) {
         if (value == null || value.isEmpty()) {
             return "";
         }
@@ -141,7 +180,7 @@ public final class TextEscaping {
         boolean needsQuotes = false;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (c == ',' || c == '"' || c == '\n' || c == '\r') {
+            if (c == delimiter || c == '"' || c == '\n' || c == '\r') {
                 needsQuotes = true;
                 break;
             }

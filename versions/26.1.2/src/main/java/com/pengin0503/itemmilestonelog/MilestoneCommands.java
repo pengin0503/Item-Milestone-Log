@@ -977,22 +977,47 @@ public final class MilestoneCommands {
                 .then(withExportOptionChildren(literal("export"), MilestoneCommands::exportSelf)
                         .executes(MilestoneCommands::exportSelf))
                 .then(withExportOptionChildren(literal("exporthtml"), MilestoneCommands::exportHtmlSelf)
+                        // PR-4 (F-150-98): children only; bare exporthtml usage stays unchanged.
+                        .then(literal("preset")
+                                .then(literal("all")
+                                        .executes(ctx -> exportHtmlPreset(ctx, "", ExportOptions.DEFAULT, true)))
+                                .then(withExportOptionChildren(argument("presetId", StringArgumentType.word())
+                                                .suggests(presetSuggestions),
+                                        (ctx, opts) -> exportHtmlPreset(ctx,
+                                                StringArgumentType.getString(ctx, "presetId"), opts, false))
+                                        .executes(ctx -> exportHtmlPreset(ctx,
+                                                StringArgumentType.getString(ctx, "presetId"),
+                                                ExportOptions.DEFAULT, false))))
                         .executes(MilestoneCommands::exportHtmlSelf))
                 .then(withExportOptionChildren(literal("exportcsv"), MilestoneCommands::exportCsvSelf)
+                        .then(literal("status").then(literal("all")
+                                .executes(ctx -> exportCsvSelf(ctx, ExportOptions.DEFAULT, true))))
                         .executes(MilestoneCommands::exportCsvSelf))
                 .then(literal("import")
+                        // PR-4 (F-150-101): CSV target import is a child, existing usage unchanged.
+                        .then(literal("csv")
+                                .then(argument("fileName", StringArgumentType.word())
+                                        .suggests(exportFileSuggestions)
+                                        .executes(ctx -> importCsv(ctx,
+                                                StringArgumentType.getString(ctx, "fileName")))))
                         .then(argument("fileName", StringArgumentType.word())
                                 .suggests(exportFileSuggestions)
-                                .executes(ctx -> importSelf(ctx, StringArgumentType.getString(ctx, "fileName"), false))
+                                .executes(ctx -> importSelf(ctx, StringArgumentType.getString(ctx, "fileName"), false, false))
                                 .then(literal("dryrun")
                                         .executes(ctx -> importSelf(ctx,
-                                                StringArgumentType.getString(ctx, "fileName"), true)))))
+                                                StringArgumentType.getString(ctx, "fileName"), false, false)))
+                                .then(literal("strict")
+                                        .executes(ctx -> importSelf(ctx,
+                                                StringArgumentType.getString(ctx, "fileName"), false, true)))))
                 .then(withExportOptionChildren(literal("exportall").requires(exportAllRequirement),
                         MilestoneCommands::exportAll).executes(MilestoneCommands::exportAll))
                 .then(withExportOptionChildren(literal("exporthtmlall").requires(exportAllRequirement),
                         MilestoneCommands::exportHtmlAll).executes(MilestoneCommands::exportHtmlAll))
                 .then(withExportOptionChildren(literal("exportcsvall").requires(exportAllRequirement),
-                        MilestoneCommands::exportCsvAll).executes(MilestoneCommands::exportCsvAll))
+                        MilestoneCommands::exportCsvAll)
+                        .then(literal("status").then(literal("all")
+                                .executes(ctx -> exportCsvAll(ctx, ExportOptions.DEFAULT, true))))
+                        .executes(MilestoneCommands::exportCsvAll))
                 .then(literal("importall")
                         .requires(importAllRequirement)
                         .then(argument("fileName", StringArgumentType.word())
@@ -1001,6 +1026,13 @@ public final class MilestoneCommands {
                                 .then(literal("dryrun")
                                         .executes(ctx -> importAll(ctx,
                                                 StringArgumentType.getString(ctx, "fileName"), true)))))
+                // step 7 PR-4 (F-150-97/99): new top-level literals after the export family.
+                .then(withExportOptionChildren(literal("exportmd"), MilestoneCommands::exportMarkdownSelf)
+                        .executes(MilestoneCommands::exportMarkdownSelf))
+                .then(withExportOptionChildren(literal("exportmdall").requires(exportAllRequirement),
+                        MilestoneCommands::exportMarkdownAll).executes(MilestoneCommands::exportMarkdownAll))
+                .then(withExportOptionChildren(literal("exportmatrix").requires(exportAllRequirement),
+                        MilestoneCommands::exportMatrix).executes(MilestoneCommands::exportMatrix))
                 .then(literal("mutebroadcast").executes(MilestoneCommands::muteBroadcast))
                 .then(literal("muteprogress").executes(MilestoneCommands::muteProgress))
                 .then(literal("progressdest")
@@ -3729,9 +3761,12 @@ public final class MilestoneCommands {
         int run(CommandContext<CommandSourceStack> ctx, ExportOptions options) throws CommandSyntaxException;
     }
 
-    /** Adds exactly three children: {@code since <days>}, {@code anonymized} and {@code snapshot}. */
-    private static LiteralArgumentBuilder<CommandSourceStack> withExportOptionChildren(
-            LiteralArgumentBuilder<CommandSourceStack> node, ExportOptionExecutor executor) {
+    /**
+     * Shared children: {@code since <days>}, {@code anonymized}, {@code snapshot} and (PR-4)
+     * {@code variant <name>}. Children never get their own help entry (D-150-284).
+     */
+    private static ArgumentBuilder<CommandSourceStack, ?> withExportOptionChildren(
+            ArgumentBuilder<CommandSourceStack, ?> node, ExportOptionExecutor executor) {
         return node
                 .then(literal("since")
                         .then(argument("days", IntegerArgumentType.integer(1, 365))
@@ -3740,7 +3775,13 @@ public final class MilestoneCommands {
                 .then(literal("anonymized")
                         .executes(ctx -> executor.run(ctx, ExportOptions.DEFAULT.withAnonymized(true))))
                 .then(literal("snapshot")
-                        .executes(ctx -> executor.run(ctx, ExportOptions.DEFAULT.withSnapshot(true))));
+                        .executes(ctx -> executor.run(ctx, ExportOptions.DEFAULT.withSnapshot(true))))
+                .then(literal("variant")
+                        .then(argument("variant", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        List.of("pretty", "minify", "jsonl", "gzip", "tsv"), builder))
+                                .executes(ctx -> executor.run(ctx, ExportOptions.DEFAULT.withFormatVariant(
+                                        StringArgumentType.getString(ctx, "variant"))))));
     }
 
     private static String exportDoneKey(ExportOptions options, boolean emptyWindow) {
@@ -3760,6 +3801,10 @@ public final class MilestoneCommands {
     }
 
     private static int exportSelf(CommandContext<CommandSourceStack> ctx, ExportOptions options) throws CommandSyntaxException {
+        if (!MilestoneExport.isValidJsonVariant(options.formatVariant())) {
+            return fail(ctx, ServerLang.tr(ctx.getSource(),
+                    "message.itemmilestonelog.export_variant_invalid", options.formatVariant()));
+        }
         ServerPlayer player = player(ctx);
         if (!Config.EXPORT_IMPORT_ENABLED.get()) {
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.feature_disabled"));
@@ -3783,6 +3828,12 @@ public final class MilestoneCommands {
     }
 
     private static int importSelf(CommandContext<CommandSourceStack> ctx, String fileName, boolean dryrun) throws CommandSyntaxException {
+        return importSelf(ctx, fileName, dryrun, false);
+    }
+
+    /** PR-4 (F-150-100): {@code strict} errors on invalid entries instead of skipping them. */
+    private static int importSelf(CommandContext<CommandSourceStack> ctx, String fileName, boolean dryrun,
+                                  boolean strict) throws CommandSyntaxException {
         ServerPlayer player = player(ctx);
         if (!Config.EXPORT_IMPORT_ENABLED.get()) {
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.feature_disabled"));
@@ -3799,7 +3850,7 @@ public final class MilestoneCommands {
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_not_found", fileName));
         }
         try {
-            MilestoneExport.ImportPayload payload = MilestoneExport.parseSinglePlayerExport(file);
+            MilestoneExport.ImportPayload payload = MilestoneExport.parseSinglePlayerExport(file, strict);
             CommandSourceStack source = ctx.getSource();
             if (!MilestoneExport.canImport(payload, player.getUUID(),
                     MilestonePermissions.check(source, MilestonePermissions.IMPORT_ALL,
@@ -3838,13 +3889,17 @@ public final class MilestoneCommands {
                     payload.ownerUuid() == null ? null : payload.ownerUuid().toString(),
                     AuditEvent.detail("fileName", fileName, "added", stats.addedTargets(),
                             "updated", stats.updatedRecords()));
-            return send(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_done",
+            return send(ctx, ServerLang.tr(player, strict
+                    ? "message.itemmilestonelog.export_strict_done"
+                    : "message.itemmilestonelog.import_done",
                     fileName, stats.addedTargets(), stats.updatedRecords()));
         } catch (MilestoneExport.AnonymizedExportRejectedException e) {
             return fail(ctx, ServerLang.tr(player,
                     "message.itemmilestonelog.export_anonymized_reject_import", fileName));
         } catch (IllegalArgumentException e) {
-            return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_invalid_format", fileName));
+            return fail(ctx, ServerLang.tr(player, strict
+                    ? "message.itemmilestonelog.export_strict_error"
+                    : "message.itemmilestonelog.import_invalid_format", fileName));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Import of {} failed", fileName, e);
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_failed", fileName));
@@ -3857,6 +3912,10 @@ public final class MilestoneCommands {
 
     private static int exportAll(CommandContext<CommandSourceStack> ctx, ExportOptions options) {
         CommandSourceStack source = ctx.getSource();
+        if (!MilestoneExport.isValidJsonVariant(options.formatVariant())) {
+            return fail(ctx, ServerLang.tr(source,
+                    "message.itemmilestonelog.export_variant_invalid", options.formatVariant()));
+        }
         if (!Config.EXPORT_IMPORT_ENABLED.get()) {
             return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.feature_disabled"));
         }
@@ -3950,6 +4009,15 @@ public final class MilestoneCommands {
     }
 
     private static int exportCsvSelf(CommandContext<CommandSourceStack> ctx, ExportOptions options) throws CommandSyntaxException {
+        return exportCsvSelf(ctx, options, false);
+    }
+
+    private static int exportCsvSelf(CommandContext<CommandSourceStack> ctx, ExportOptions options,
+                                     boolean allTargets) throws CommandSyntaxException {
+        if (!MilestoneExport.isValidCsvVariant(options.formatVariant())) {
+            return fail(ctx, ServerLang.tr(ctx.getSource(),
+                    "message.itemmilestonelog.export_variant_invalid", options.formatVariant()));
+        }
         ServerPlayer player = player(ctx);
         if (!Config.EXPORT_IMPORT_ENABLED.get()) {
             return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.feature_disabled"));
@@ -3964,7 +4032,7 @@ public final class MilestoneCommands {
                 MilestoneExport.collectPlayerSnapshot(player.getUUID(), playerName, pd), options, now);
         try {
             String relPath = MilestoneExport.exportPlayerCsv(dir, player.getUUID(), playerName, pd, data,
-                    options, now, zone);
+                    options, now, zone, allTargets);
             return send(ctx, ServerLang.tr(player, exportDoneKey(options, empty), relPath));
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] CSV export failed", e);
@@ -3973,11 +4041,20 @@ public final class MilestoneCommands {
     }
 
     private static int exportCsvAll(CommandContext<CommandSourceStack> ctx) {
-        return exportCsvAll(ctx, ExportOptions.DEFAULT);
+        return exportCsvAll(ctx, ExportOptions.DEFAULT, false);
     }
 
     private static int exportCsvAll(CommandContext<CommandSourceStack> ctx, ExportOptions options) {
+        return exportCsvAll(ctx, options, false);
+    }
+
+    private static int exportCsvAll(CommandContext<CommandSourceStack> ctx, ExportOptions options,
+                                    boolean allTargets) {
         CommandSourceStack source = ctx.getSource();
+        if (!MilestoneExport.isValidCsvVariant(options.formatVariant())) {
+            return fail(ctx, ServerLang.tr(source,
+                    "message.itemmilestonelog.export_variant_invalid", options.formatVariant()));
+        }
         if (!Config.EXPORT_IMPORT_ENABLED.get()) {
             return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.feature_disabled"));
         }
@@ -3989,7 +4066,7 @@ public final class MilestoneCommands {
         boolean empty = !MilestoneExport.hasRowsInWindow(
                 MilestoneExport.collectAllPlayerSnapshots(data), options, now);
         try {
-            String relPath = MilestoneExport.exportAllCsv(dir, data, options, now, zone);
+            String relPath = MilestoneExport.exportAllCsv(dir, data, options, now, zone, allTargets);
             return send(ctx, ServerLang.tr(source,
                     empty && options.sinceDays() > 0
                             ? "message.itemmilestonelog.export_since_empty"
@@ -3998,6 +4075,151 @@ public final class MilestoneCommands {
         } catch (IOException e) {
             ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] CSV export-all failed", e);
             return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.export_failed"));
+        }
+    }
+
+    // ----------------------------------------- step 7 PR-4 export/import additions
+
+    private static int exportMarkdownSelf(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        return exportMarkdownSelf(ctx, ExportOptions.DEFAULT);
+    }
+
+    private static int exportMarkdownSelf(CommandContext<CommandSourceStack> ctx, ExportOptions options)
+            throws CommandSyntaxException {
+        ServerPlayer player = player(ctx);
+        if (!Config.EXPORT_IMPORT_ENABLED.get()) {
+            return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.feature_disabled"));
+        }
+        MinecraftServer server = player.level().getServer();
+        MilestoneData data = MilestoneData.get(server);
+        MilestoneData.PlayerData pd = data.playerOrNull(player.getUUID());
+        Path dir = MilestoneExport.exportsDir(server);
+        Instant now = Instant.now();
+        ZoneId zone = Config.displayTimeZone();
+        boolean empty = !MilestoneExport.hasRowsInWindow(
+                MilestoneExport.collectPlayerSnapshot(player.getUUID(), player.getGameProfile().name(), pd),
+                options, now);
+        try {
+            String relPath = MilestoneExport.exportPlayerMarkdown(dir, player.getUUID(),
+                    player.getGameProfile().name(), pd, data, options, now, zone);
+            return send(ctx, ServerLang.tr(player, empty && options.sinceDays() > 0
+                    ? "message.itemmilestonelog.export_since_empty"
+                    : "message.itemmilestonelog.exportmd_done", relPath));
+        } catch (IOException e) {
+            ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Markdown export failed", e);
+            return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.exportmd_failed"));
+        }
+    }
+
+    private static int exportMarkdownAll(CommandContext<CommandSourceStack> ctx) {
+        return exportMarkdownAll(ctx, ExportOptions.DEFAULT);
+    }
+
+    private static int exportMarkdownAll(CommandContext<CommandSourceStack> ctx, ExportOptions options) {
+        CommandSourceStack source = ctx.getSource();
+        if (!Config.EXPORT_IMPORT_ENABLED.get()) {
+            return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.feature_disabled"));
+        }
+        MinecraftServer server = source.getServer();
+        MilestoneData data = MilestoneData.get(server);
+        try {
+            String relPath = MilestoneExport.exportAllMarkdown(MilestoneExport.exportsDir(server), data,
+                    options, Instant.now(), Config.displayTimeZone());
+            return send(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportmd_done", relPath));
+        } catch (IOException e) {
+            ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Markdown export-all failed", e);
+            return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportmd_failed"));
+        }
+    }
+
+    private static int exportHtmlPreset(CommandContext<CommandSourceStack> ctx, String presetId,
+                                        ExportOptions options, boolean bundle) {
+        CommandSourceStack source = ctx.getSource();
+        if (!Config.EXPORT_IMPORT_ENABLED.get() || !Config.PRESETS_ENABLED.get()) {
+            return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.feature_disabled"));
+        }
+        if (!bundle && Presets.get(presetId) == null) {
+            return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.preset_unknown",
+                    presetId, String.join(", ", Presets.names())));
+        }
+        MinecraftServer server = source.getServer();
+        try {
+            MilestoneExport.PresetReportResult result = MilestoneExport.exportPresetHtml(
+                    MilestoneExport.exportsDir(server), presetId, bundle, MilestoneData.get(server),
+                    options, Instant.now(), Config.displayTimeZone());
+            return send(ctx, ServerLang.tr(source, bundle
+                    ? "message.itemmilestonelog.exporthtml_preset_bundle"
+                    : "message.itemmilestonelog.exporthtml_preset_written", result.relativePath()));
+        } catch (IOException e) {
+            ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Preset HTML export failed", e);
+            return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.export_failed"));
+        }
+    }
+
+    private static int exportMatrix(CommandContext<CommandSourceStack> ctx) {
+        return exportMatrix(ctx, ExportOptions.DEFAULT);
+    }
+
+    private static int exportMatrix(CommandContext<CommandSourceStack> ctx, ExportOptions options) {
+        CommandSourceStack source = ctx.getSource();
+        if (!Config.EXPORT_IMPORT_ENABLED.get()) {
+            return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.feature_disabled"));
+        }
+        MinecraftServer server = source.getServer();
+        MilestoneData data = MilestoneData.get(server);
+        int players = data.allPlayers().size();
+        int presets = Presets.all().size();
+        if (players == 0 || presets == 0) {
+            return send(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportmatrix_empty"));
+        }
+        try {
+            String relPath = MilestoneExport.exportMatrixCsv(MilestoneExport.exportsDir(server), data,
+                    options, Instant.now(), Config.displayTimeZone());
+            return send(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportmatrix_done",
+                    relPath, players, presets));
+        } catch (IOException e) {
+            ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Matrix CSV export failed", e);
+            return fail(ctx, ServerLang.tr(source, "message.itemmilestonelog.exportmatrix_failed"));
+        }
+    }
+
+    /** F-150-101: reads only item ID/count columns and reuses the existing {@code add} route. */
+    private static int importCsv(CommandContext<CommandSourceStack> ctx, String fileName)
+            throws CommandSyntaxException {
+        ServerPlayer player = player(ctx);
+        if (!Config.EXPORT_IMPORT_ENABLED.get()) {
+            return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.feature_disabled"));
+        }
+        if (!MilestoneExport.isSafeFileName(fileName) || !fileName.endsWith(".csv")) {
+            return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_invalid_name", fileName));
+        }
+        Path dir = MilestoneExport.exportsDir(player.level().getServer()).normalize();
+        Path file = dir.resolve(fileName).normalize();
+        if (!file.getParent().equals(dir) || !Files.isRegularFile(file)) {
+            return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_not_found", fileName));
+        }
+        try {
+            String content = new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.UTF_8);
+            CsvTargetImport.Result result = MilestoneExport.parseCsvTargets(content);
+            int added = 0;
+            for (CsvTargetImport.TargetLine line : result.targets()) {
+                TargetKey key = TargetKey.normalize(line.itemId(), line.count(), false, true);
+                if (key != null && MilestoneService.addTarget(player, key.itemId(), key.count()).success()) {
+                    added++;
+                }
+            }
+            if (result.limitExceeded()) {
+                send(ctx, ServerLang.tr(player, "message.itemmilestonelog.importcsv_limit",
+                        CsvTargetImport.MAX_LINES, fileName));
+            }
+            if (result.skipped() > 0) {
+                send(ctx, ServerLang.tr(player, "message.itemmilestonelog.importcsv_invalid_row",
+                        result.skipped(), fileName));
+            }
+            return send(ctx, ServerLang.tr(player, "message.itemmilestonelog.importcsv_done", added, fileName));
+        } catch (IOException e) {
+            ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] CSV target import failed for {}", fileName, e);
+            return fail(ctx, ServerLang.tr(player, "message.itemmilestonelog.import_failed", fileName));
         }
     }
 
