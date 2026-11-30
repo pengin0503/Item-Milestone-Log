@@ -14,7 +14,7 @@ class DiscordStatusSnapshotTest {
 
     private static DiscordStatusSnapshot snapshot(String envVarName, long lastEpoch, int intervalDays) {
         return new DiscordStatusSnapshot("RESOLVED", envVarName, true, "all", true,
-                intervalDays, lastEpoch, SECRET_FREE_NOW, true, 3);
+                intervalDays, lastEpoch, SECRET_FREE_NOW, true, 3, "here", 7);
     }
 
     @Test
@@ -22,7 +22,7 @@ class DiscordStatusSnapshotTest {
         DiscordStatusSnapshot withEnv = snapshot("DISCORD_WEBHOOK", SECRET_FREE_NOW - 1_000L, 7);
         List<DiagnosticsSnapshot.Line> lines = withEnv.lines();
         assertTrue(lines.size() <= DiscordStatusSnapshot.MAX_LINES);
-        assertEquals(9, lines.size(), "eight fixed fields plus the env-name line");
+        assertEquals(11, lines.size(), "eight fixed fields plus the env-name line and two PR-5 settings");
         assertEquals("message.itemmilestonelog.discordstatus_webhook", lines.get(0).key());
         assertEquals(List.of("RESOLVED"), lines.get(0).args());
         assertEquals("message.itemmilestonelog.discordstatus_env", lines.get(1).key());
@@ -34,6 +34,10 @@ class DiscordStatusSnapshotTest {
         assertEquals(List.of(SECRET_FREE_NOW - 1_000L), lines.get(6).args(), "last epoch");
         assertEquals(List.of(withEnv.nextDigestDueMillis()), lines.get(7).args(), "next due");
         assertEquals(List.of(3), lines.get(8).args(), "pending send count");
+        assertEquals("message.itemmilestonelog.discordstatus_mentions", lines.get(9).key());
+        assertEquals(List.of("here"), lines.get(9).args(), "mention mode");
+        assertEquals("message.itemmilestonelog.discordstatus_max_targets", lines.get(10).key());
+        assertEquals(List.of(7), lines.get(10).args(), "max targets per post");
         for (DiagnosticsSnapshot.Line line : lines) {
             assertFalse(line.key().contains("https://"));
             for (Object arg : line.args()) {
@@ -45,14 +49,17 @@ class DiscordStatusSnapshotTest {
     @Test
     void envLineIsOmittedForLiteralUrlsAndPendingCountCanFallBackToFixedWording() {
         DiscordStatusSnapshot literal = new DiscordStatusSnapshot("EMPTY", null, false,
-                "world_first", false, 30, 0L, SECRET_FREE_NOW, false, 0);
+                "world_first", false, 30, 0L, SECRET_FREE_NOW, false, 0, "bogus", 0);
         List<DiagnosticsSnapshot.Line> lines = literal.lines();
-        assertEquals(8, lines.size());
+        assertEquals(10, lines.size());
         assertEquals("message.itemmilestonelog.discordstatus_webhook", lines.get(0).key());
         assertFalse(lines.stream().anyMatch(line -> line.key().endsWith("_env")));
-        DiagnosticsSnapshot.Line pending = lines.get(lines.size() - 1);
+        DiagnosticsSnapshot.Line pending = lines.get(lines.size() - 3);
         assertEquals("message.itemmilestonelog.discordstatus_pending_unavailable", pending.key());
         assertTrue(pending.args().isEmpty());
+        assertEquals(List.of("none"), lines.get(lines.size() - 2).args(), "invalid mention mode normalizes to none");
+        assertEquals(List.of(NotificationGrouping.DISCORD_MAX_LINES), lines.get(lines.size() - 1).args(),
+                "non-positive max targets falls back to the hard cap");
     }
 
     @Test

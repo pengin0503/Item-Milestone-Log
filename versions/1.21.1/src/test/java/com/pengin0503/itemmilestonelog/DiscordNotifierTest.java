@@ -2605,6 +2605,119 @@ class DiscordNotifierTest {
         }
     }
 
+    @Test
+    void step7Pr5MentionModesOnlyChangeAllowedMentionsAndNoneIsByteIdentical() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        TargetKey diamond = TargetKey.of("minecraft:diamond");
+        for (boolean useEmbeds : new boolean[]{false, true}) {
+            String legacy = DiscordNotifier.buildSinglePayloadJson(
+                    "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, useEmbeds, "en_us");
+            String none = DiscordNotifier.buildSinglePayloadJson(
+                    "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, useEmbeds, "en_us",
+                    false, false, "none");
+            assertEquals(legacy, none, "mention mode none must keep the shipped bytes");
+
+            JsonObject legacyBody = JsonParser.parseString(legacy).getAsJsonObject();
+            for (String mode : new String[]{"here", "everyone"}) {
+                JsonObject body = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                        "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, useEmbeds, "en_us",
+                        false, false, mode)).getAsJsonObject();
+                JsonArray parse = body.getAsJsonObject("allowed_mentions").getAsJsonArray("parse");
+                assertEquals(1, parse.size(), mode);
+                assertEquals(mode, parse.get(0).getAsString());
+                if (useEmbeds) {
+                    assertEquals(legacyBody.getAsJsonArray("embeds"), body.getAsJsonArray("embeds"));
+                } else {
+                    assertEquals(legacyBody.get("content"), body.get("content"));
+                }
+            }
+        }
+
+        List<DiscordNotifier.MilestoneEntry> group = List.of(
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:coal"), rec, false),
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:iron_ingot"), rec, false),
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:gold_ingot"), rec, false));
+        String grouped = DiscordNotifier.buildGroupedPayloadJson(
+                "Alice", group, ZoneOffset.UTC, false, "en_us", TargetKey::formatDisplayId,
+                false, false, 20, "everyone");
+        assertEquals("everyone", JsonParser.parseString(grouped).getAsJsonObject()
+                .getAsJsonObject("allowed_mentions").getAsJsonArray("parse").get(0).getAsString());
+    }
+
+    @Test
+    void step7Pr5HighlightOnlyChangesNormalPostsAndKeepsWorldFirstColour() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        TargetKey diamond = TargetKey.of("minecraft:diamond");
+
+        String legacy = DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, true, "en_us");
+        String unhighlighted = DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, true, "en_us",
+                false, false, "none");
+        assertEquals(legacy, unhighlighted);
+
+        JsonObject highlighted = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, true, "en_us",
+                false, true, "none")).getAsJsonObject()
+                .getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertEquals(DiscordNotifier.COLOR_HIGHLIGHTED, highlighted.get("color").getAsInt());
+
+        JsonObject worldFirst = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, "Diamond", rec, true, ZoneOffset.UTC, true, "en_us",
+                false, true, "none")).getAsJsonObject()
+                .getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertEquals(DiscordNotifier.COLOR_WORLD_FIRST, worldFirst.get("color").getAsInt());
+
+        String plain = DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, false, "en_us",
+                false, true, "none");
+        assertTrue(JsonParser.parseString(plain).getAsJsonObject().get("content").getAsString()
+                .startsWith("⭐ "), "highlighted plain text gains exactly one marker");
+
+        List<DiscordNotifier.MilestoneEntry> normalGroup = List.of(
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:coal"), rec, false),
+                new DiscordNotifier.MilestoneEntry(diamond, rec, false),
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:gold_ingot"), rec, false));
+        List<DiscordNotifier.MilestoneEntry> mixedGroup = List.of(
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:coal"), rec, false),
+                new DiscordNotifier.MilestoneEntry(diamond, rec, true),
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:gold_ingot"), rec, false));
+        JsonObject groupedNormal = JsonParser.parseString(DiscordNotifier.buildGroupedPayloadJson(
+                "Alice", normalGroup, ZoneOffset.UTC, true, "en_us", TargetKey::formatDisplayId,
+                false, true, 20, "none")).getAsJsonObject()
+                .getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertEquals(DiscordNotifier.COLOR_HIGHLIGHTED, groupedNormal.get("color").getAsInt());
+        JsonObject groupedMixed = JsonParser.parseString(DiscordNotifier.buildGroupedPayloadJson(
+                "Alice", mixedGroup, ZoneOffset.UTC, true, "en_us", TargetKey::formatDisplayId,
+                false, true, 20, "none")).getAsJsonObject()
+                .getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertEquals(DiscordNotifier.COLOR_WORLD_FIRST, groupedMixed.get("color").getAsInt());
+    }
+
+    @Test
+    void step7Pr5MaxTargetsPerPostOnlyShrinksGroupedBodies() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        List<DiscordNotifier.MilestoneEntry> group = List.of(
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:coal"), rec, false),
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:iron_ingot"), rec, false),
+                new DiscordNotifier.MilestoneEntry(TargetKey.of("minecraft:gold_ingot"), rec, false));
+
+        String full = DiscordNotifier.buildGroupedPayloadJson(
+                "Alice", group, ZoneOffset.UTC, true, "en_us", TargetKey::formatDisplayId,
+                false, false, 20, "none");
+        assertEquals(full, DiscordNotifier.buildGroupedPayloadJson(
+                "Alice", group, ZoneOffset.UTC, true, "en_us", TargetKey::formatDisplayId,
+                false, false, 25, "none"), "values above the hard cap clamp to the shipped output");
+
+        String small = DiscordNotifier.buildGroupedPayloadJson(
+                "Alice", group, ZoneOffset.UTC, true, "en_us", TargetKey::formatDisplayId,
+                false, false, 2, "none");
+        String description = JsonParser.parseString(small).getAsJsonObject()
+                .getAsJsonArray("embeds").get(0).getAsJsonObject().get("description").getAsString();
+        assertTrue(description.contains("and 1 more"), description);
+        assertFalse(description.contains("minecraft:gold_ingot"), description);
+    }
+
     private static void assertField(JsonObject field, String expectedName, String expectedValue) {
         assertEquals(expectedName, field.get("name").getAsString());
         assertEquals(expectedValue, field.get("value").getAsString());

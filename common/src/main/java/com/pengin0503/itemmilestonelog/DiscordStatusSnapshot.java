@@ -22,10 +22,19 @@ public record DiscordStatusSnapshot(
         long lastDigestEpochMillis,
         long nowMillis,
         boolean pendingCountAvailable,
-        int pendingSends) {
+        int pendingSends,
+        String mentionMode,
+        int maxTargetsPerPost) {
 
     /** Hard cap on status lines, from F-150-54. */
     public static final int MAX_LINES = 12;
+
+    public DiscordStatusSnapshot {
+        mentionMode = DiscordMentionPolicy.normalizeMode(mentionMode);
+        if (maxTargetsPerPost < 1) {
+            maxTargetsPerPost = NotificationGrouping.DISCORD_MAX_LINES;
+        }
+    }
 
     /**
      * Next digest due time in epoch milliseconds. A first run is due at the current time
@@ -68,6 +77,10 @@ public record DiscordStatusSnapshot(
             lines.add(DiagnosticsSnapshot.Line.plain(
                     "message.itemmilestonelog.discordstatus_pending_unavailable"));
         }
+        lines.add(DiagnosticsSnapshot.Line.plain(
+                "message.itemmilestonelog.discordstatus_mentions", mentionMode));
+        lines.add(DiagnosticsSnapshot.Line.plain(
+                "message.itemmilestonelog.discordstatus_max_targets", maxTargetsPerPost));
         return List.copyOf(lines);
     }
 }

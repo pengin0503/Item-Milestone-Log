@@ -214,7 +214,8 @@ class MilestoneCommandRenderTest {
     void discordStatusLinesRenderSnapshotFieldsWithoutSecrets() {
         long now = 1_700_000_000_000L;
         DiscordStatusSnapshot snapshot = new DiscordStatusSnapshot(
-                "RESOLVED", "DISCORD_WEBHOOK", true, "all", true, 7, now - 1_000L, now, true, 4);
+                "RESOLVED", "DISCORD_WEBHOOK", true, "all", true, 7, now - 1_000L, now, true, 4,
+                "here", 10);
         FakeRenderSource source = new FakeRenderSource();
         int lines = MilestoneCommands.sendDiscordStatusLines(source, snapshot);
         assertEquals(snapshot.lines().size(), lines);

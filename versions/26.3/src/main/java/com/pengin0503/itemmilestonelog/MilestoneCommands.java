@@ -4383,7 +4383,8 @@ public final class MilestoneCommands {
                 resolution.status().name(), resolution.envVarName(),
                 Config.DISCORD_USE_EMBEDS.get(), Config.DISCORD_NOTIFY_SCOPE.get(),
                 Config.discordDigestEnabled(), Config.discordDigestIntervalDays(),
-                lastDigest, System.currentTimeMillis(), true, DiscordNotifier.pendingSendCount());
+                lastDigest, System.currentTimeMillis(), true, DiscordNotifier.pendingSendCount(),
+                Config.discordMentionMode(), Config.discordMaxTargetsPerPost());
         return sendDiscordStatusLines(source, snapshot);
     }
 

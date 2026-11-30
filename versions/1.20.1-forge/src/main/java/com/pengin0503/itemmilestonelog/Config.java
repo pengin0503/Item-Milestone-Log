@@ -510,6 +510,32 @@ public final class Config {
             .comment("Hours between automatic HTML/JSON exports (1-168).")
             .defineInRange("autoExportIntervalHours", 24, 1, 168);
 
+    // ---- 1.5.0 step 7 PR-5: Discord gate (F-150-102/103/104, tail-only; never reorder) ----
+    /** F-150-102 (N33): explicit Discord mention mode; "none" keeps the shipped empty parse array. */
+    public static final ForgeConfigSpec.ConfigValue<String> DISCORD_MENTION_MODE = BUILDER
+            .comment("Discord mention mode: \"none\", \"here\" or \"everyone\".",
+                    "Mentions are only allowed when set explicitly; \"none\" keeps the shipped payload.")
+            .define("discordMentionMode", DiscordMentionPolicy.NONE, Config::validateDiscordMentionMode);
+
+    /** F-150-102 (N33): maximum target lines per grouped Discord post (hard cap stays 20). */
+    public static final ForgeConfigSpec.IntValue DISCORD_MAX_TARGETS_PER_POST = BUILDER
+            .comment("Maximum target lines per grouped Discord post (1-20).",
+                    "This only makes a grouped post smaller; the existing hard cap and the grouping threshold are unchanged.")
+            .defineInRange("discordMaxTargetsPerPost", NotificationGrouping.DISCORD_MAX_LINES, 1,
+                    NotificationGrouping.DISCORD_MAX_LINES);
+
+    /** F-150-103 (N34): target IDs highlighted in normal Discord record posts. */
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> DISCORD_HIGHLIGHT_TARGETS = BUILDER
+            .comment("Target IDs highlighted in normal Discord record posts, e.g. [\"minecraft:diamond\", \"minecraft:netherite_ingot#5\"].",
+                    "Empty keeps the shipped payload. World-first posts and groups containing a world first are never recoloured.")
+            .defineListAllowEmpty("discordHighlightTargets", List.of(), Config::validateTargetEntry);
+
+    /** F-150-104 (N201): target IDs excluded from normal Discord record posts. */
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> DISCORD_EXCLUDE_TARGETS = BUILDER
+            .comment("Target IDs excluded from normal Discord record posts, e.g. [\"minecraft:dirt\"].",
+                    "World-first records are never excluded; preset completions, digests and tests are unaffected.")
+            .defineListAllowEmpty("discordExcludeTargets", List.of(), Config::validateTargetEntry);
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     private record ThresholdsCache(List<? extends Integer> source, List<Integer> normalized) {
@@ -768,6 +794,48 @@ public final class Config {
             return DISCORD_SILENT_RECORDS.get();
         } catch (IllegalStateException notLoaded) {
             return false;
+        }
+    }
+
+    /**
+     * F-150-102 (N33): {@link #DISCORD_MENTION_MODE}, or {@link DiscordMentionPolicy#NONE} while the
+     * config is not loaded yet (plain unit tests).
+     */
+    public static String discordMentionMode() {
+        try {
+            return DiscordMentionPolicy.normalizeMode(DISCORD_MENTION_MODE.get());
+        } catch (IllegalStateException notLoaded) {
+            return DiscordMentionPolicy.NONE;
+        }
+    }
+
+    /**
+     * F-150-102 (N33): {@link #DISCORD_MAX_TARGETS_PER_POST}, or the hard line cap while the config
+     * is not loaded yet. The value can only shrink a post, never exceed {@link NotificationGrouping#DISCORD_MAX_LINES}.
+     */
+    public static int discordMaxTargetsPerPost() {
+        try {
+            return NotificationGrouping.normalizeDiscordMaxTargets(DISCORD_MAX_TARGETS_PER_POST.get());
+        } catch (IllegalStateException notLoaded) {
+            return NotificationGrouping.DISCORD_MAX_LINES;
+        }
+    }
+
+    /** F-150-103 (N34): {@link #DISCORD_HIGHLIGHT_TARGETS}, or an empty list before config load. */
+    public static List<String> discordHighlightTargets() {
+        try {
+            return List.copyOf(DISCORD_HIGHLIGHT_TARGETS.get());
+        } catch (IllegalStateException notLoaded) {
+            return List.of();
+        }
+    }
+
+    /** F-150-104 (N201): {@link #DISCORD_EXCLUDE_TARGETS}, or an empty list before config load. */
+    public static List<String> discordExcludeTargets() {
+        try {
+            return List.copyOf(DISCORD_EXCLUDE_TARGETS.get());
+        } catch (IllegalStateException notLoaded) {
+            return List.of();
         }
     }
 
@@ -1058,6 +1126,10 @@ public final class Config {
 
     private static boolean validateSoundId(Object obj) {
         return obj instanceof String s && !s.isBlank() && ResourceLocation.tryParse(s) != null;
+    }
+
+    static boolean validateDiscordMentionMode(Object obj) {
+        return obj instanceof String s && DiscordMentionPolicy.isValidMode(s);
     }
 
     private static boolean validateDiscordScope(Object obj) {
