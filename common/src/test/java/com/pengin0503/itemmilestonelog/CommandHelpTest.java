@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Pure-Java unit tests for F29 {@link CommandHelp} table ordering, gating, and usage formatting. */
 class CommandHelpTest {
     private static final Set<String> ADMIN_ONLY = Set.of(
-            "exportall", "exporthtmlall", "exportcsvall", "importall",
+            "exportall", "exporthtmlall", "exportcsvall", "importall", "exportmdall", "exportmatrix",
             "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordstatus", "backup");
 
     private static List<String> namesOf(List<CommandHelp.Entry> entries) {
@@ -37,6 +37,7 @@ class CommandHelpTest {
                 "copytargets", "sharetargets", "addsteps", "bulk", "pinned",
                 "export", "exporthtml", "exportcsv", "import",
                 "exportall", "exporthtmlall", "exportcsvall", "importall",
+                "exportmd", "exportmdall", "exportmatrix",
                 "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordstatus",
                 "doctor", "backup", "help"
         );
@@ -68,6 +69,7 @@ class CommandHelpTest {
                 "whohas", "whohastag", "lookup",
                 "compare", "timeline", "timelinetag", "modstats", "presetstats", "presetmatrix",
                 "exportall", "exporthtmlall", "exportcsvall", "importall",
+                "exportmdall", "exportmatrix",
                 "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordstatus",
                 "doctor", "backup", "help"
         ), visible);
@@ -104,11 +106,12 @@ class CommandHelpTest {
         assertFalse(noPresetsVisible.contains("presetprogress"));
         assertTrue(noPresetsVisible.contains("add"));
 
-        // exportImportEnabled = false hides all 8 export/import commands even for privileged OP
+        // exportImportEnabled = false hides all 11 export/import commands even for privileged OP
         CommandHelp.Context noExport = new CommandHelp.Context(true, true, true, false, true, true);
         List<String> noExportVisible = namesOf(CommandHelp.visibleEntries(noExport, e -> true));
         for (String cmd : List.of("export", "exporthtml", "exportcsv", "import",
-                "exportall", "exporthtmlall", "exportcsvall", "importall")) {
+                "exportall", "exporthtmlall", "exportcsvall", "importall",
+                "exportmd", "exportmdall", "exportmatrix")) {
             assertFalse(noExportVisible.contains(cmd), cmd + " must be hidden when exportImportEnabled=false");
         }
 

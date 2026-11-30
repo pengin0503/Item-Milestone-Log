@@ -16,8 +16,15 @@ import java.util.List;
  */
 public final class CsvExportRenderer {
     public static final String ALL_PLAYERS_CSV_FILE = HtmlExportRenderer.ALL_PLAYERS_BASE_NAME + ".csv";
+    /** Matrix CSV file (F-150-99); never added to the {@code .json}-only import candidates. */
+    public static final String MATRIX_CSV_FILE = HtmlExportRenderer.ALL_PLAYERS_BASE_NAME + "-matrix.csv";
     public static final char UTF8_BOM = '\uFEFF';
     public static final String CRLF = "\r\n";
+    public static final char COMMA = ',';
+    public static final char TAB = '\t';
+    /** Output caps for the matrix writer; the display-only chat cap is deliberately not reused. */
+    public static final int MAX_MATRIX_PRESETS = 200;
+    public static final int MAX_MATRIX_PLAYERS = 4096;
 
     public static final List<String> HEADER_COLUMNS = List.of(
             "player_uuid",
@@ -104,30 +111,36 @@ public final class CsvExportRenderer {
 
     /** Formats a single data row without a trailing line break. */
     public static String formatRow(Row row) {
+        return formatRow(row, COMMA);
+    }
+
+    /** Formats a single data row with a caller-chosen delimiter (CSV or TSV). */
+    public static String formatRow(Row row, char delimiter) {
         if (row == null) {
-            return ",,,,,,,,,,";
+            String empty = String.valueOf(delimiter);
+            return empty.repeat(HEADER_COLUMNS.size() - 1);
         }
         StringBuilder sb = new StringBuilder(128);
-        sb.append(TextEscaping.escapeCsvTextCell(row.playerUuid())).append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.playerName())).append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.itemId())).append(',');
-        sb.append(row.count()).append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.itemName())).append(',');
-        sb.append(row.playTicks()).append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.playtime())).append(',');
+        sb.append(TextEscaping.escapeCsvTextCell(row.playerUuid(), delimiter)).append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.playerName(), delimiter)).append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.itemId(), delimiter)).append(delimiter);
+        sb.append(row.count()).append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.itemName(), delimiter)).append(delimiter);
+        sb.append(row.playTicks()).append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.playtime(), delimiter)).append(delimiter);
         if (row.displayDay() != null && row.displayDay() > 0L) {
             sb.append(row.displayDay());
         }
-        sb.append(',');
+        sb.append(delimiter);
         if (row.epochMillis() != null && row.epochMillis() > 0L) {
             sb.append(row.epochMillis());
         }
-        sb.append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.date())).append(',');
-        sb.append(row.worldFirst()).append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.generatedAt())).append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.timeZone())).append(',');
-        sb.append(TextEscaping.escapeCsvTextCell(row.presetId()));
+        sb.append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.date(), delimiter)).append(delimiter);
+        sb.append(row.worldFirst()).append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.generatedAt(), delimiter)).append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.timeZone(), delimiter)).append(delimiter);
+        sb.append(TextEscaping.escapeCsvTextCell(row.presetId(), delimiter));
         return sb.toString();
     }
 
@@ -177,5 +190,61 @@ public final class CsvExportRenderer {
     /** Encodes {@link #render(List)} as UTF-8 bytes starting with the 3-byte BOM ({@code EF BB BF}). */
     public static byte[] renderUtf8Bytes(List<Row> rows) {
         return render(rows).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Header line with a caller-chosen delimiter; the comma shape is byte-identical to {@link #HEADER_LINE}. */
+    public static String headerLine(char delimiter) {
+        if (delimiter == COMMA) {
+            return HEADER_LINE;
+        }
+        return String.join(String.valueOf(delimiter), HEADER_COLUMNS);
+    }
+
+    /** Renders rows with a caller-chosen delimiter, preserving BOM + CRLF + RFC 4180 quoting. */
+    public static String render(List<Row> rows, char delimiter) {
+        List<Row> safeRows = rows != null ? rows : List.of();
+        StringBuilder sb = new StringBuilder(128 + safeRows.size() * 128);
+        sb.append(UTF8_BOM);
+        sb.append(headerLine(delimiter)).append(CRLF);
+        for (Row row : safeRows) {
+            if (row != null) {
+                sb.append(formatRow(row, delimiter)).append(CRLF);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Encodes a delimiter-specific document as UTF-8 bytes. */
+    public static byte[] renderUtf8Bytes(List<Row> rows, char delimiter) {
+        return render(rows, delimiter).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Matrix CSV (F-150-99): dynamic header cells (player identity + preset IDs) and one
+     * {@code recorded/total} cell per preset. The fixed 14-column header is left untouched.
+     */
+    public static String renderMatrix(List<String> headers, List<List<String>> cells, char delimiter) {
+        List<String> safeHeaders = headers != null ? headers : List.of();
+        StringBuilder sb = new StringBuilder(256);
+        sb.append(UTF8_BOM);
+        appendMatrixRow(sb, safeHeaders, delimiter);
+        if (cells != null) {
+            for (List<String> row : cells) {
+                if (row != null) {
+                    appendMatrixRow(sb, row, delimiter);
+                }
+            }
+        }
+        return sb.toString();
+    }
+
+    private static void appendMatrixRow(StringBuilder sb, List<String> cells, char delimiter) {
+        for (int i = 0; i < cells.size(); i++) {
+            if (i > 0) {
+                sb.append(delimiter);
+            }
+            sb.append(TextEscaping.escapeCsvTextCell(cells.get(i), delimiter));
+        }
+        sb.append(CRLF);
     }
 }

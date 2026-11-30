@@ -372,7 +372,7 @@ class MilestoneCommandRenderTest {
     }
 
     @Test
-    void exportLiteralsKeepTheirBareUsageAndOnlyGainOptionChildren() {
+    void exportLiteralsKeepTheirBareUsageAndGainPr4Children() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
         dispatcher.register(MilestoneCommands.buildCommandTree(
                 StringArgumentType::word, src -> true, dispatcher));
@@ -387,14 +387,51 @@ class MilestoneCommandRenderTest {
             for (CommandNode<CommandSourceStack> child : node.getChildren()) {
                 childNames.add(child.getName());
             }
-            assertEquals(new java.util.TreeSet<>(List.of("since", "anonymized", "snapshot")),
-                    childNames, name + " children");
+            Set<String> expected = new java.util.TreeSet<>(
+                    List.of("since", "anonymized", "snapshot", "variant"));
+            if ("exporthtml".equals(name)) {
+                expected.add("preset");
+            }
+            if ("exportcsv".equals(name) || "exportcsvall".equals(name)) {
+                expected.add("status");
+            }
+            assertEquals(expected, childNames, name + " children");
             CommandHelp.Entry entry = CommandHelp.ENTRIES.stream()
                     .filter(e -> e.name().equals(name)).findFirst().orElseThrow();
             assertTrue(MilestoneCommands.helpUsages(dispatcher, null, entry)
                     .contains("/milestonelog " + name), name + " bare usage changed");
         }
     }
+    @Test
+    void pr4LiteralsAreRegisteredAsTopLevelOrChildrenOnly() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(MilestoneCommands.buildCommandTree(
+                StringArgumentType::word, src -> true, dispatcher));
+        CommandNode<CommandSourceStack> root = dispatcher.getRoot().getChild("milestonelog");
+        assertNotNull(root);
+
+        for (String name : List.of("exportmd", "exportmdall", "exportmatrix")) {
+            CommandNode<CommandSourceStack> node = root.getChild(name);
+            assertNotNull(node, name + " must be a top-level literal");
+            assertNotNull(node.getCommand(), name + " must execute bare");
+        }
+        Set<String> children = new java.util.TreeSet<>();
+        root.getChild("exportmd").getChildren().forEach(c -> children.add(c.getName()));
+        assertEquals(new java.util.TreeSet<>(List.of("since", "anonymized", "snapshot", "variant")),
+                children, "exportmd children");
+        CommandNode<CommandSourceStack> imp = root.getChild("import");
+        assertNotNull(imp.getChild("csv"), "import csv must be a child literal");
+        assertNotNull(imp.getChild("fileName").getChild("strict"), "import strict must be a child literal");
+        CommandNode<CommandSourceStack> html = root.getChild("exporthtml");
+        assertNotNull(html.getChild("preset"), "exporthtml preset must be a child literal");
+        CommandNode<CommandSourceStack> preset = html.getChild("preset");
+        assertNotNull(preset.getChild("all"), "exporthtml preset all must be a child literal");
+        CommandNode<CommandSourceStack> csv = root.getChild("exportcsv");
+        assertNotNull(csv.getChild("status").getChild("all"), "exportcsv status all must be a child literal");
+        assertEquals(null, root.getChild("exportpresets"),
+                "exporthtml preset all must not add a top-level literal");
+    }
+
     @Test
     void anonymizedExportFileIsRejectedByImport(@TempDir Path tempDir) throws Exception {
         Path file = tempDir.resolve("anonymous.json");

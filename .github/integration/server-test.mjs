@@ -281,7 +281,7 @@ async function rconChecks(rcon) {
   await check('RCON: /milestonelog and all its subcommands are registered', async () => {
     const out = await rcon.command('help milestonelog');
     const expected = ['playtime', 'add] <item>', 'addhand', 'remove] <item>', 'targets', 'list',
-      'preset]', 'reset] <item>', 'resetall', 'firsts]', 'export]', 'import] <fileName>',
+      'preset]', 'reset] <item>', 'resetall', 'firsts]', 'export]', 'import]',
       'exportall]', 'mutebroadcast]', 'admin]'];
     const missing = expected.filter((s) => !out.includes(`/milestonelog [${s}`));
     if (missing.length > 0) throw new Error(`missing: ${missing.join(', ')}\n${out}`);

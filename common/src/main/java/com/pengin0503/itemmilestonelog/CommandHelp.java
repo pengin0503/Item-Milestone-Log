@@ -156,6 +156,10 @@ public final class CommandHelp {
             new Entry("exporthtmlall", false, Gate.EXPORT_IMPORT),
             new Entry("exportcsvall", false, Gate.EXPORT_IMPORT),
             new Entry("importall", false, Gate.EXPORT_IMPORT),
+            // step 7 PR-4 (F-150-97/99): new top-level literals only; children get no Entry (D-150-284).
+            new Entry("exportmd", true, Gate.EXPORT_IMPORT),
+            new Entry("exportmdall", false, Gate.EXPORT_IMPORT),
+            new Entry("exportmatrix", false, Gate.EXPORT_IMPORT),
             new Entry("admin", false, Gate.NONE),
             new Entry("prunedata", false, Gate.NONE),
             new Entry("renameitem", false, Gate.NONE),

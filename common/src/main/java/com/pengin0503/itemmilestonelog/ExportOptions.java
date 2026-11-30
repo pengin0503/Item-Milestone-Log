@@ -48,6 +48,11 @@ public record ExportOptions(int sinceDays, boolean anonymized, boolean snapshot,
         return new ExportOptions(sinceDays, anonymized, value, formatVariant);
     }
 
+    /** PR-4 (F-150-100/101): selects the JSON/CSV variant without adding a fifth field. */
+    public ExportOptions withFormatVariant(String value) {
+        return new ExportOptions(sinceDays, anonymized, snapshot, value);
+    }
+
     // -------------------------------------------------- step 7 PR-2: shared data effects
 
     /** Days are fixed-length UTC days; no Config key is introduced (F-150-91, D-150-291). */
