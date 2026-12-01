@@ -2101,7 +2101,7 @@ public final class Tracker {
                     presetEvaluation.nextAdditions(), Config.NOTIFY_PLAYER.get());
             postRecordEvents(player, key, rec, outcome, completedPresets, cause, event -> NeoForge.EVENT_BUS.post(event));
             if (postToDiscord) {
-                DiscordNotifier.notifyMilestone(pd, safePlayerName, key, rec, worldFirst);
+                DiscordNotifier.notifyMilestone(pd, safePlayerName, key, rec, worldFirst, player.getUUID());
                 for (Presets.PresetDefinition preset : completedPresets) {
                     notifyDiscordPresetCompletion(pd, safePlayerName, preset, rec.epochMillis());
                 }
@@ -2462,8 +2462,8 @@ public final class Tracker {
 
         // 5. Discord record notifications (still sent even if player went offline)
         if (postToDiscord) {
-            sendDiscordChannel(actorPd, pending.playerName, plan.discord(), discordDestinations.main());
-            sendDiscordChannel(actorPd, pending.playerName, plan.discordWorldFirst(), discordDestinations.worldFirst());
+            sendDiscordChannel(actorPd, pending.playerId, pending.playerName, plan.discord(), discordDestinations.main());
+            sendDiscordChannel(actorPd, pending.playerId, pending.playerName, plan.discordWorldFirst(), discordDestinations.worldFirst());
         }
 
         // 6. F19 Discord preset completion notifications (still sent even if player went offline;
@@ -2583,6 +2583,7 @@ public final class Tracker {
 
     private static void sendDiscordChannel(
             @Nullable MilestoneData.PlayerData playerData,
+            @Nullable UUID playerId,
             String playerName,
             NotificationGrouping.ChannelPlan<QueuedRecord> channel,
             DiscordNotifier.DestinationResolution destination) {
@@ -2593,7 +2594,7 @@ public final class Tracker {
         if (channel.mode() == NotificationGrouping.SendMode.INDIVIDUAL) {
             for (QueuedRecord q : channel.items()) {
                 DiscordNotifier.notifyMilestoneToDestination(
-                        playerData, playerName, q.key(), q.record(), q.worldFirst(), destination);
+                        playerData, playerName, q.key(), q.record(), q.worldFirst(), destination, playerId);
             }
             return;
         }
@@ -2601,7 +2602,7 @@ public final class Tracker {
         for (QueuedRecord q : channel.items()) {
             entries.add(new DiscordNotifier.MilestoneEntry(q.key(), q.record(), q.worldFirst()));
         }
-        DiscordNotifier.notifyMilestonesGroupedToDestination(playerData, playerName, entries, destination);
+        DiscordNotifier.notifyMilestonesGroupedToDestination(playerData, playerName, entries, destination, playerId);
     }
 
     private static MutableComponent buildTargetListComponent(

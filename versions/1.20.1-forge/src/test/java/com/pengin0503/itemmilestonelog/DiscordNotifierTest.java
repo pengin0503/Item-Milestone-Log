@@ -2714,4 +2714,232 @@ class DiscordNotifierTest {
     }
 
 
+    // ------------------------------------------------------------------------------------
+    // step 7 PR-6: F-150-105 / F-150-106 / F-150-107 / F-150-108 formatting options
+    // ------------------------------------------------------------------------------------
+
+    @Test
+    void f150105MessageTemplateReplacesWordingBeforeEscapeAndFallsBackWhenUnsafe() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        DiscordPostFormat format = new DiscordPostFormat(
+                "T %player% %item% %count% %playtime% %worldfirst%", "",
+                DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, "", "", false);
+        JsonObject plain = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), null, rec, false, ZoneOffset.UTC, false,
+                "en_us", false, false, DiscordMentionPolicy.NONE, format, null)).getAsJsonObject();
+        assertEquals(TextEscaping.escapeDiscordMarkdown(
+                        "T Alice minecraft:diamond 1 1h 00m 00s (Day 2, 2023-11-14) false"),
+                plain.get("content").getAsString());
+
+        // Unsafe %player% -> shipped localized wording, never a partial template.
+        DiscordPostFormat unsafe = new DiscordPostFormat(
+                "%player% only", "", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, "", "", false);
+        JsonObject fallback = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "bad name!", TargetKey.of("minecraft:diamond"), null, rec, false, ZoneOffset.UTC, false,
+                "en_us", false, false, DiscordMentionPolicy.NONE, unsafe, null)).getAsJsonObject();
+        assertEquals("★ Milestone recorded: bad name! obtained minecraft:diamond at 1h 00m 00s "
+                        + "(Day 2, 2023-11-14)",
+                fallback.get("content").getAsString());
+
+        // Empty template keeps the shipped bytes exactly (byte-identical default).
+        String legacy = DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us");
+        String defaults = DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us", false, false, DiscordMentionPolicy.NONE, DiscordPostFormat.DEFAULT, null);
+        assertEquals(legacy, defaults);
+    }
+
+    @Test
+    void f150105EmbedDescriptionTemplateAppliesOnlyToTheDescription() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        DiscordPostFormat format = new DiscordPostFormat(
+                "", "Desc %player% %item%", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, "", "", false);
+        JsonObject body = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us", false, false, DiscordMentionPolicy.NONE, format, null)).getAsJsonObject();
+        JsonObject embed = body.getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertEquals("Diamond", embed.get("title").getAsString());
+        assertEquals("Desc Alice minecraft:diamond", embed.get("description").getAsString());
+    }
+
+    @Test
+    void f150106EmbedFieldOrderReordersWithoutAddingOrRemovingFields() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        DiscordPostFormat reverse = new DiscordPostFormat(
+                "", "", "date,day,playtime", "", "", false);
+        JsonObject body = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us", false, false, DiscordMentionPolicy.NONE, reverse, null)).getAsJsonObject();
+        JsonArray fields = body.getAsJsonArray("embeds").get(0).getAsJsonObject().getAsJsonArray("fields");
+        assertEquals(3, fields.size());
+        assertEquals("Date", fields.get(0).getAsJsonObject().get("name").getAsString());
+        assertEquals("Day", fields.get(1).getAsJsonObject().get("name").getAsString());
+        assertEquals("Playtime", fields.get(2).getAsJsonObject().get("name").getAsString());
+
+        // Default and invalid values keep the shipped order.
+        for (String order : new String[] {DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, "bogus"}) {
+            DiscordPostFormat keep = new DiscordPostFormat("", "", order, "", "", false);
+            JsonArray kept = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                    "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC,
+                    true, "en_us", false, false, DiscordMentionPolicy.NONE, keep, null))
+                    .getAsJsonObject().getAsJsonArray("embeds").get(0).getAsJsonObject()
+                    .getAsJsonArray("fields");
+            assertEquals("Playtime", kept.get(0).getAsJsonObject().get("name").getAsString(), order);
+            assertEquals("Date", kept.get(2).getAsJsonObject().get("name").getAsString(), order);
+        }
+    }
+
+    @Test
+    void f150107AvatarAuthorIsOptInValidatedAndSuppressedByPrivacyGate() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        UUID uuid = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        DiscordPostFormat avatar = new DiscordPostFormat(
+                "", "", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER,
+                "https://cdn.example.com/%uuid%/%player%.png", "", true);
+        JsonObject body = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us", false, false, DiscordMentionPolicy.NONE, avatar, uuid)).getAsJsonObject();
+        JsonObject author = body.getAsJsonArray("embeds").get(0).getAsJsonObject()
+                .getAsJsonObject("author");
+        assertEquals("Alice", author.get("name").getAsString());
+        assertEquals("https://cdn.example.com/" + uuid + "/Alice.png", author.get("icon_url").getAsString());
+
+        // Privacy gate: avatarAllowed=false never adds author (D-150-297).
+        JsonObject denied = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us", false, false, DiscordMentionPolicy.NONE, avatar.withAvatarAllowed(false), uuid))
+                .getAsJsonObject();
+        assertFalse(denied.getAsJsonArray("embeds").get(0).getAsJsonObject().has("author"));
+
+        // Default (empty template) keeps the shipped json, even with a UUID.
+        JsonObject defaults = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us", false, false, DiscordMentionPolicy.NONE, DiscordPostFormat.DEFAULT, uuid))
+                .getAsJsonObject();
+        assertFalse(defaults.getAsJsonArray("embeds").get(0).getAsJsonObject().has("author"));
+
+        // Invalid (localhost) template is ignored.
+        DiscordPostFormat invalid = avatar.withAvatarAllowed(true);
+        DiscordPostFormat localhost = new DiscordPostFormat(
+                "", "", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER,
+                "https://localhost/%uuid%.png", "", true);
+        JsonObject ignored = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", TargetKey.of("minecraft:diamond"), "Diamond", rec, false, ZoneOffset.UTC, true,
+                "en_us", false, false, DiscordMentionPolicy.NONE, localhost, uuid)).getAsJsonObject();
+        assertFalse(ignored.getAsJsonArray("embeds").get(0).getAsJsonObject().has("author"));
+    }
+
+    @Test
+    void f150107OptedOutPlayerNeverGetsAnAvatarAuthorEvenWhenOptOutIsAllowed() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        UUID uuid = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        DiscordPostFormat avatar = new DiscordPostFormat(
+                "", "", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER,
+                "https://cdn.example.com/%uuid%/%player%.png", "", true);
+
+        MilestoneData.PlayerData optedOut = new MilestoneData.PlayerData();
+        optedOut.excludeFromDiscord = true;
+        List<String> sent = new ArrayList<>();
+        List<String> warns = new ArrayList<>();
+        // allowDiscordOptOut=false means the server posts anyway; the avatar stays suppressed.
+        assertTrue(DiscordNotifier.notifyMilestone(
+                false, optedOut, SECRET_WEBHOOK_1, SECRET_WEBHOOK_2, k -> null, "all",
+                "Alice", TargetKey.of("minecraft:diamond"), k -> "Diamond", rec, false,
+                ZoneOffset.UTC, true, "en_us", false, false, DiscordMentionPolicy.NONE,
+                avatar, uuid, warns::add, (d, u, j) -> sent.add(j)));
+        assertEquals(1, sent.size());
+        assertFalse(JsonParser.parseString(sent.get(0)).getAsJsonObject().getAsJsonArray("embeds")
+                .get(0).getAsJsonObject().has("author"));
+
+        MilestoneData.PlayerData allowed = new MilestoneData.PlayerData();
+        List<String> allowedSent = new ArrayList<>();
+        assertTrue(DiscordNotifier.notifyMilestone(
+                true, allowed, SECRET_WEBHOOK_1, SECRET_WEBHOOK_2, k -> null, "all",
+                "Alice", TargetKey.of("minecraft:diamond"), k -> "Diamond", rec, false,
+                ZoneOffset.UTC, true, "en_us", false, false, DiscordMentionPolicy.NONE,
+                avatar, uuid, warns::add, (d, u, j) -> allowedSent.add(j)));
+        JsonObject author = JsonParser.parseString(allowedSent.get(0)).getAsJsonObject()
+                .getAsJsonArray("embeds").get(0).getAsJsonObject().getAsJsonObject("author");
+        assertEquals("https://cdn.example.com/" + uuid + "/Alice.png", author.get("icon_url").getAsString());
+    }
+
+    @Test
+    void f150108ThreadNameIsTopLevelForRecordGroupedPresetAndTestPostsButNeverDigest() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        TargetKey coal = TargetKey.of("minecraft:coal");
+        TargetKey diamond = TargetKey.of("minecraft:diamond");
+        DiscordPostFormat thread = new DiscordPostFormat(
+                "", "", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, "", "%player% %item% %count%", false);
+        List<DiscordNotifier.MilestoneEntry> entries = List.of(
+                new DiscordNotifier.MilestoneEntry(coal, rec, false),
+                new DiscordNotifier.MilestoneEntry(diamond, rec, true));
+
+        JsonObject single = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", coal, null, rec, false, ZoneOffset.UTC, false, "en_us", false, false,
+                DiscordMentionPolicy.NONE, thread, null)).getAsJsonObject();
+        assertEquals("Alice minecraft:coal 1", single.get("thread_name").getAsString());
+        assertFalse(single.has("embeds"));
+
+        JsonObject grouped = JsonParser.parseString(DiscordNotifier.buildGroupedPayloadJson(
+                "Alice", entries, ZoneOffset.UTC, false, "en_us", TargetKey::formatDisplayId, false,
+                false, NotificationGrouping.DISCORD_MAX_LINES, DiscordMentionPolicy.NONE, thread, null))
+                .getAsJsonObject();
+        assertEquals("Alice minecraft:coal 1", grouped.get("thread_name").getAsString());
+
+        JsonObject preset = JsonParser.parseString(DiscordNotifier.buildPresetCompletionPayloadJson(
+                "Alice", Presets.get("vanilla_endgame"), EPOCH_2023_11_14, false, "en_us",
+                DiscordMentionPolicy.NONE, thread)).getAsJsonObject();
+        assertEquals("Alice  0", preset.get("thread_name").getAsString());
+
+        // A manual test has no player/item data, so a %player% template is unsafe there;
+        // a literal thread-name template still applies (F-150-108 item 4).
+        DiscordPostFormat testThread = new DiscordPostFormat(
+                "", "", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, "", "manual thread", false);
+        JsonObject testPayload = JsonParser.parseString(DiscordNotifier.buildTestPayloadJson(
+                false, "en_us", Instant.ofEpochMilli(EPOCH_2023_11_14), testThread)).getAsJsonObject();
+        assertEquals("manual thread", testPayload.get("thread_name").getAsString());
+
+        // The %player% thread template adds nothing to the data-less test preview.
+        JsonObject testUnsafe = JsonParser.parseString(DiscordNotifier.buildTestPayloadJson(
+                false, "en_us", Instant.ofEpochMilli(EPOCH_2023_11_14), thread)).getAsJsonObject();
+        assertFalse(testUnsafe.has("thread_name"));
+
+        // Default format never emits thread_name.
+        JsonObject shipped = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", coal, null, rec, false, ZoneOffset.UTC, false, "en_us", false, false,
+                DiscordMentionPolicy.NONE, DiscordPostFormat.DEFAULT, null)).getAsJsonObject();
+        assertFalse(shipped.has("thread_name"));
+
+        // Digest posts never carry thread_name (F-150-108 item 4).
+        DiscordDigestLogic.DigestEntry digestEntry = new DiscordDigestLogic.DigestEntry(
+                UUID.randomUUID(), "Alice", "minecraft:coal", 1, 72_000, 1L, EPOCH_2023_11_14, false);
+        JsonObject digest = JsonParser.parseString(DiscordNotifier.buildDigestPayloadJson(
+                List.of(digestEntry), 7, ZoneOffset.UTC, EPOCH_2023_11_14, false, "en_us",
+                TargetKey::formatDisplayId)).getAsJsonObject();
+        assertFalse(digest.has("thread_name"));
+    }
+
+    @Test
+    void f150105DiscordTestPayloadPreviewUsesTheConfiguredWordingTemplate() {
+        DiscordPostFormat format = new DiscordPostFormat(
+                "Custom test wording", "Custom embed description", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER,
+                "", "", false);
+        JsonObject plain = JsonParser.parseString(DiscordNotifier.buildTestPayloadJson(
+                false, "en_us", Instant.ofEpochMilli(EPOCH_2023_11_14), format)).getAsJsonObject();
+        assertEquals("Custom test wording", plain.get("content").getAsString());
+
+        JsonObject embed = JsonParser.parseString(DiscordNotifier.buildTestPayloadJson(
+                true, "en_us", Instant.ofEpochMilli(EPOCH_2023_11_14), format)).getAsJsonObject();
+        assertEquals("Custom embed description", embed.getAsJsonArray("embeds").get(0)
+                .getAsJsonObject().get("description").getAsString());
+
+        // The shipped 3-arg preview (used by the command) is byte-identical when config is unloaded.
+        assertEquals(DiscordNotifier.buildTestPayloadJson(false, "en_us",
+                        Instant.ofEpochMilli(EPOCH_2023_11_14)),
+                DiscordNotifier.buildTestPayloadJson(false, "en_us",
+                        Instant.ofEpochMilli(EPOCH_2023_11_14), DiscordPostFormat.DEFAULT));
+    }
+
 }

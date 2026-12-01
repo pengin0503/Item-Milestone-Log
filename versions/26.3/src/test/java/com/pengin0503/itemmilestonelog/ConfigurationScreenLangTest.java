@@ -26,7 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConfigurationScreenLangTest {
     private static final Set<String> HIDDEN_FROM_SCREEN = Set.of(
             "discordWebhookUrl",
-            "discordWorldFirstWebhookUrl");
+            "discordWorldFirstWebhookUrl",
+            // F-150-107: URL keys stay off the generic screen per the existing URL-key policy.
+            "discordAvatarUrlTemplate");
 
     @Test
     void everySettingShownOnTheConfigurationScreenHasATranslatedNameAndTooltip() throws Exception {

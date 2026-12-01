@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IllegalFormatException;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -457,5 +458,87 @@ public final class DiscordDigestLogic {
         } catch (IllegalFormatException e) {
             return String.format(Locale.ROOT, fallbackTemplate, args);
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // step 7 PR-6 (F-150-106): embed field order identifiers and pure reordering helper.
+    // ---------------------------------------------------------------------------------------
+
+    /** Shipped record-embed field order (Playtime, Day, Date) used by default. */
+    public static final String DEFAULT_EMBED_FIELD_ORDER = "playtime,day,date";
+
+    /** The record-embed field identifiers in their shipped order. Never add/remove a field here. */
+    public static final List<String> EMBED_FIELD_IDS = List.of("playtime", "day", "date");
+
+    /**
+     * Returns {@code true} when {@code raw} is a comma-separated list of distinct identifiers from
+     * {@link #EMBED_FIELD_IDS} (surrounding spaces ignored). An empty/blank value is not valid;
+     * the builder falls back to {@link #DEFAULT_EMBED_FIELD_ORDER} instead.
+     */
+    public static boolean isValidEmbedFieldOrder(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return false;
+        }
+        Set<String> seen = new HashSet<>();
+        for (String token : raw.split(",", -1)) {
+            String id = token.trim().toLowerCase(Locale.ROOT);
+            if (!EMBED_FIELD_IDS.contains(id) || !seen.add(id)) {
+                return false;
+            }
+        }
+        return !seen.isEmpty();
+    }
+
+    /** Config-value validator adapter for {@code discordEmbedFieldOrder}. */
+    public static boolean isValidEmbedFieldOrder(Object raw) {
+        return raw instanceof String s && isValidEmbedFieldOrder(s);
+    }
+    /**
+     * Normalizes a configured field order. Invalid/blank values fall back to
+     * {@link #DEFAULT_EMBED_FIELD_ORDER}; identifiers missing from a valid partial order are
+     * appended in shipped order so a configured order can never drop a field.
+     */
+    public static String normalizeEmbedFieldOrder(String raw) {
+        if (!isValidEmbedFieldOrder(raw)) {
+            return DEFAULT_EMBED_FIELD_ORDER;
+        }
+        LinkedHashSet<String> ordered = new LinkedHashSet<>();
+        for (String token : raw.split(",", -1)) {
+            ordered.add(token.trim().toLowerCase(Locale.ROOT));
+        }
+        for (String id : EMBED_FIELD_IDS) {
+            ordered.add(id);
+        }
+        return String.join(",", ordered);
+    }
+
+    /**
+     * Reorders the field identifiers that are actually present in one embed.
+     *
+     * @param configuredOrder value of {@code discordEmbedFieldOrder} (may be invalid/blank)
+     * @param presentIds      identifiers of the fields the builder added, in insertion order
+     * @return {@code presentIds} in the configured order, followed by any identifier the
+     *         configured order omitted (never drops a present field)
+     */
+    public static List<String> orderEmbedFieldIds(String configuredOrder, List<String> presentIds) {
+        if (presentIds == null || presentIds.isEmpty()) {
+            return List.of();
+        }
+        List<String> order = new ArrayList<>(EMBED_FIELD_IDS.size());
+        for (String token : normalizeEmbedFieldOrder(configuredOrder).split(",", -1)) {
+            order.add(token.trim());
+        }
+        List<String> result = new ArrayList<>(presentIds.size());
+        for (String id : order) {
+            if (presentIds.contains(id) && !result.contains(id)) {
+                result.add(id);
+            }
+        }
+        for (String id : presentIds) {
+            if (!result.contains(id)) {
+                result.add(id);
+            }
+        }
+        return result;
     }
 }
