@@ -66,6 +66,8 @@ public final class DiscordNotifier {
     static final int EMBED_FIELD_NAME_MAX_CHARS = 256;
     static final int EMBED_FIELD_VALUE_MAX_CHARS = 1024;
     static final int EMBED_FOOTER_MAX_CHARS = 2048;
+    /** F-150-107 (N126): Discord's embed author-name limit. */
+    static final int EMBED_AUTHOR_NAME_MAX_CHARS = 256;
     static final int EMBED_DESCRIPTION_MAX_CHARS = NotificationGrouping.DISCORD_EMBED_DESCRIPTION_MAX_CHARS;
     static final int PLAIN_CONTENT_MAX_CHARS = NotificationGrouping.DISCORD_PLAIN_MAX_CHARS;
 
@@ -255,6 +257,20 @@ public final class DiscordNotifier {
             TargetKey target,
             MilestoneRecord record,
             boolean worldFirst) {
+        notifyMilestone(playerData, playerName, target, record, worldFirst, null);
+    }
+
+    /**
+     * step 7 PR-6 (F-150-107): same as above but carries the player UUID so an enabled
+     * {@code discordAvatarUrlTemplate} can render the embed author (D-150-297).
+     */
+    public static void notifyMilestone(
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            TargetKey target,
+            MilestoneRecord record,
+            boolean worldFirst,
+            @Nullable UUID playerUuid) {
         if (!shouldPostToDiscord(playerData)) {
             return;
         }
@@ -283,8 +299,22 @@ public final class DiscordNotifier {
                 Config.discordSilentRecords(),
                 highlighted,
                 Config.discordMentionMode(),
+                Config.discordPostFormat().withAvatarAllowed(avatarAllowed(playerData)),
+                playerUuid,
                 msg -> ItemMilestoneLog.LOGGER.warn(msg),
                 DiscordNotifier::enqueueSend);
+    }
+
+    /** F-150-107 (N126) privacy gate: an opted-out player never gets a face URL (D-150-297). */
+    private static boolean avatarAllowed(@Nullable MilestoneData.PlayerData playerData) {
+        return playerData == null || !playerData.excludeFromDiscord;
+    }
+
+    /** Re-applies the F-150-107 privacy gate at every dispatch layer (defence in depth). */
+    private static DiscordPostFormat withPrivacy(
+            @Nullable DiscordPostFormat format, @Nullable MilestoneData.PlayerData playerData) {
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
+        return effective.withAvatarAllowed(effective.avatarAllowed() && avatarAllowed(playerData));
     }
 
     /**
@@ -378,6 +408,36 @@ public final class DiscordNotifier {
             String mentionMode,
             Consumer<String> warnLogger,
             DestinationSender sender) {
+        return notifyMilestone(
+                allowDiscordOptOut, playerData, mainConfiguredUrl, worldFirstConfiguredUrl, envLookup,
+                notifyScope, playerName, target, itemDisplayNameResolver, record, worldFirst, zone,
+                useEmbeds, language, silentRecords, highlighted, mentionMode,
+                DiscordPostFormat.DEFAULT, null, warnLogger, sender);
+    }
+
+    /** step 7 PR-6: F-150-105/106/107/108 formatting options plus the player UUID for the avatar. */
+    static boolean notifyMilestone(
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            @Nullable String mainConfiguredUrl,
+            @Nullable String worldFirstConfiguredUrl,
+            Function<String, String> envLookup,
+            String notifyScope,
+            String playerName,
+            TargetKey target,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean silentRecords,
+            boolean highlighted,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            Consumer<String> warnLogger,
+            DestinationSender sender) {
         if (!shouldPostToDiscord(allowDiscordOptOut, playerData)) {
             return false;
         }
@@ -405,9 +465,12 @@ public final class DiscordNotifier {
                 ? itemDisplayNameResolver.apply(target)
                 : null;
         boolean suppressNotifications = shouldSuppressRecordNotifications(silentRecords, worldFirst);
+        DiscordPostFormat effective = withPrivacy(format, playerData);
+        warnInvalidTemplates(
+                effective, playerName, playerUuid, target, record, worldFirst, null, language, warnLogger);
         String json = buildSinglePayloadJson(
                 playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
-                suppressNotifications, highlighted, mentionMode);
+                suppressNotifications, highlighted, mentionMode, effective, playerUuid);
         if (json.isEmpty()) {
             return false;
         }
@@ -426,6 +489,18 @@ public final class DiscordNotifier {
             MilestoneRecord record,
             boolean worldFirst,
             @Nullable DestinationResolution destination) {
+        notifyMilestoneToDestination(playerData, playerName, target, record, worldFirst, destination, null);
+    }
+
+    /** step 7 PR-6 (F-150-107): UUID-carrying overload used by the F27 flush path. */
+    static void notifyMilestoneToDestination(
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            TargetKey target,
+            MilestoneRecord record,
+            boolean worldFirst,
+            @Nullable DestinationResolution destination,
+            @Nullable UUID playerUuid) {
         if (!shouldPostToDiscord(playerData) || destination == null || destination.deliverableUri() == null) {
             return;
         }
@@ -450,6 +525,8 @@ public final class DiscordNotifier {
                 highlighted,
                 Config.discordMentionMode(),
                 destination,
+                Config.discordPostFormat().withAvatarAllowed(avatarAllowed(playerData)),
+                playerUuid,
                 DiscordNotifier::enqueueSend);
     }
 
@@ -494,6 +571,31 @@ public final class DiscordNotifier {
             String mentionMode,
             @Nullable DestinationResolution destination,
             DestinationSender sender) {
+        return notifyMilestoneToDestination(
+                allowDiscordOptOut, playerData, playerName, target, itemDisplayNameResolver, record,
+                worldFirst, zone, useEmbeds, language, silentRecords, highlighted, mentionMode,
+                destination, DiscordPostFormat.DEFAULT, null, sender);
+    }
+
+    /** step 7 PR-6: F-150-105/106/107/108 formatting options plus the player UUID for the avatar. */
+    static boolean notifyMilestoneToDestination(
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            TargetKey target,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean silentRecords,
+            boolean highlighted,
+            String mentionMode,
+            @Nullable DestinationResolution destination,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            DestinationSender sender) {
         if (!shouldPostToDiscord(allowDiscordOptOut, playerData)
                 || destination == null || destination.deliverableUri() == null) {
             return false;
@@ -502,9 +604,13 @@ public final class DiscordNotifier {
                 ? itemDisplayNameResolver.apply(target)
                 : null;
         boolean suppressNotifications = shouldSuppressRecordNotifications(silentRecords, worldFirst);
+        DiscordPostFormat effective = withPrivacy(format, playerData);
+        warnInvalidTemplates(
+                effective, playerName, playerUuid, target, record, worldFirst, null, language,
+                msg -> ItemMilestoneLog.LOGGER.warn(msg));
         String json = buildSinglePayloadJson(
                 playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
-                suppressNotifications, highlighted, mentionMode);
+                suppressNotifications, highlighted, mentionMode, effective, playerUuid);
         if (json.isEmpty()) {
             return false;
         }
@@ -521,6 +627,15 @@ public final class DiscordNotifier {
             @Nullable MilestoneData.PlayerData playerData,
             String playerName,
             List<MilestoneEntry> entries) {
+        notifyMilestonesGrouped(playerData, playerName, entries, null);
+    }
+
+    /** step 7 PR-6 (F-150-107): UUID-carrying overload for the avatar template. */
+    public static void notifyMilestonesGrouped(
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            List<MilestoneEntry> entries,
+            @Nullable UUID playerUuid) {
         if (!shouldPostToDiscord(playerData) || entries == null || entries.isEmpty()) {
             return;
         }
@@ -529,7 +644,7 @@ public final class DiscordNotifier {
                 Config.DISCORD_WEBHOOK_URL.get(),
                 System::getenv,
                 msg -> ItemMilestoneLog.LOGGER.warn(msg));
-        notifyMilestonesGroupedToDestination(playerData, playerName, entries, main);
+        notifyMilestonesGroupedToDestination(playerData, playerName, entries, main, playerUuid);
     }
 
     /**
@@ -540,6 +655,16 @@ public final class DiscordNotifier {
             String playerName,
             List<MilestoneEntry> entries,
             @Nullable DestinationResolution destination) {
+        notifyMilestonesGroupedToDestination(playerData, playerName, entries, destination, null);
+    }
+
+    /** step 7 PR-6 (F-150-107): UUID-carrying overload used by the F27 flush path. */
+    static void notifyMilestonesGroupedToDestination(
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            List<MilestoneEntry> entries,
+            @Nullable DestinationResolution destination,
+            @Nullable UUID playerUuid) {
         if (!shouldPostToDiscord(playerData)
                 || entries == null || entries.isEmpty()
                 || destination == null || destination.deliverableUri() == null) {
@@ -567,6 +692,8 @@ public final class DiscordNotifier {
                 Config.discordMentionMode(),
                 DiscordNotifier::serverItemDisplayName,
                 destination,
+                Config.discordPostFormat().withAvatarAllowed(avatarAllowed(playerData)),
+                playerUuid,
                 DiscordNotifier::enqueueSend);
     }
 
@@ -642,6 +769,30 @@ public final class DiscordNotifier {
             @Nullable Function<TargetKey, String> itemDisplayNameResolver,
             @Nullable DestinationResolution destination,
             DestinationSender sender) {
+        return notifyMilestonesGroupedToDestination(
+                allowDiscordOptOut, playerData, playerName, entries, zone, useEmbeds, language,
+                silentRecords, highlighted, maxTargetsPerPost, mentionMode, itemDisplayNameResolver,
+                destination, DiscordPostFormat.DEFAULT, null, sender);
+    }
+
+    /** step 7 PR-6: F-150-105/106/107/108 formatting options plus the player UUID for the avatar. */
+    static boolean notifyMilestonesGroupedToDestination(
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            List<MilestoneEntry> entries,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean silentRecords,
+            boolean highlighted,
+            int maxTargetsPerPost,
+            String mentionMode,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            @Nullable DestinationResolution destination,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            DestinationSender sender) {
         if (!shouldPostToDiscord(allowDiscordOptOut, playerData)
                 || entries == null || entries.isEmpty()
                 || destination == null || destination.deliverableUri() == null) {
@@ -650,7 +801,8 @@ public final class DiscordNotifier {
         boolean suppressNotifications = shouldSuppressGroupedNotifications(silentRecords, entries);
         String json = buildGroupedPayloadJson(
                 playerName, entries, zone, useEmbeds, language, itemDisplayNameResolver,
-                suppressNotifications, highlighted, maxTargetsPerPost, mentionMode);
+                suppressNotifications, highlighted, maxTargetsPerPost, mentionMode,
+                withPrivacy(format, playerData), playerUuid);
         if (json.isEmpty()) {
             return false;
         }
@@ -722,6 +874,7 @@ public final class DiscordNotifier {
                 Config.DISCORD_USE_EMBEDS.get(),
                 Config.DISCORD_LANGUAGE.get(),
                 Config.discordMentionMode(),
+                Config.discordPostFormat(),
                 msg -> ItemMilestoneLog.LOGGER.warn(msg),
                 (uri, json) -> enqueueSend(DiscordRouting.Destination.MAIN, uri, json));
     }
@@ -764,6 +917,28 @@ public final class DiscordNotifier {
             String mentionMode,
             Consumer<String> warnLogger,
             BiConsumer<URI, String> sender) {
+        return notifyPresetCompletion(
+                notifyPresetCompletion, allowDiscordOptOut, playerData, configuredUrl, envLookup,
+                playerName, preset, epochMillis, useEmbeds, language, mentionMode,
+                DiscordPostFormat.DEFAULT, warnLogger, sender);
+    }
+
+    /** step 7 PR-6 (F-150-105/108): preset posts reuse the wording/thread-name options only. */
+    static boolean notifyPresetCompletion(
+            boolean notifyPresetCompletion,
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            @Nullable String configuredUrl,
+            Function<String, String> envLookup,
+            String playerName,
+            @Nullable Presets.PresetDefinition preset,
+            long epochMillis,
+            boolean useEmbeds,
+            String language,
+            String mentionMode,
+            DiscordPostFormat format,
+            Consumer<String> warnLogger,
+            BiConsumer<URI, String> sender) {
         if (!notifyPresetCompletion || preset == null) {
             return false;
         }
@@ -775,7 +950,8 @@ public final class DiscordNotifier {
             return false;
         }
         String json = buildPresetCompletionPayloadJson(
-                playerName, preset, epochMillis, useEmbeds, language, mentionMode);
+                playerName, preset, epochMillis, useEmbeds, language, mentionMode,
+                format != null ? format : DiscordPostFormat.DEFAULT);
         if (json.isEmpty()) {
             return false;
         }
@@ -835,9 +1011,30 @@ public final class DiscordNotifier {
             boolean suppressNotifications,
             boolean highlighted,
             String mentionMode) {
+        return buildSinglePayloadJson(
+                playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
+                suppressNotifications, highlighted, mentionMode, DiscordPostFormat.DEFAULT, null);
+    }
+
+    /** step 7 PR-6: single-record payload with the F-150-105/106/107/108 options applied. */
+    static String buildSinglePayloadJson(
+            String playerName,
+            TargetKey target,
+            @Nullable String itemDisplayName,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean suppressNotifications,
+            boolean highlighted,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid) {
         if (target == null || record == null) {
             return "";
         }
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
         boolean suppress = shouldSuppressRecordNotifications(suppressNotifications, worldFirst);
         boolean highlight = !worldFirst && highlighted;
         if (useEmbeds) {
@@ -845,12 +1042,15 @@ public final class DiscordNotifier {
                     ? itemDisplayName
                     : target.formatDisplayId();
             return buildSingleEmbedJson(
-                    playerName, displayName, record, worldFirst, zone, language, suppress, highlight, mentionMode);
+                    playerName, displayName, record, worldFirst, zone, language, suppress, highlight,
+                    mentionMode, effective, playerUuid, target);
         }
         return buildPlainTextJson(
                 buildSinglePlainTextContent(
-                        playerName, target, record, worldFirst, zone, language, highlight),
-                suppress, mentionMode);
+                        playerName, target, record, worldFirst, zone, language, highlight,
+                        effective, playerUuid),
+                suppress, mentionMode, threadNameFor(effective, playerName, target.itemId(),
+                        target.count(), null));
     }
 
     static String buildSinglePlainTextContent(
@@ -871,6 +1071,21 @@ public final class DiscordNotifier {
             ZoneId zone,
             String language,
             boolean highlighted) {
+        return buildSinglePlainTextContent(
+                playerName, target, record, worldFirst, zone, language, highlighted,
+                DiscordPostFormat.DEFAULT, null);
+    }
+
+    static String buildSinglePlainTextContent(
+            String playerName,
+            TargetKey target,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            String language,
+            boolean highlighted,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid) {
         String escapedName = TextEscaping.escapeDiscordMarkdown(playerName != null ? playerName : "");
         String escapedItem = TextEscaping.escapeDiscordMarkdown(target.formatDisplayId());
         String formattedTime = Playtime.formatRecord(record, zone);
@@ -878,6 +1093,15 @@ public final class DiscordNotifier {
                 ? "discord.itemmilestonelog.world_first"
                 : "discord.itemmilestonelog.recorded";
         String content = ServerLang.formatForLang(language, key, escapedName, escapedItem, formattedTime);
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
+        if (effective.hasMessageTemplate()) {
+            // D-150-275: substitution happens before escape/truncation; the helper escapes.
+            content = DiscordTemplateLogic.orFallback(
+                    DiscordTemplateLogic.render(
+                            effective.messageTemplate(), playerName, playerUuid,
+                            target.itemId(), target.count(), formattedTime, worldFirst),
+                    content);
+        }
         if (highlighted) {
             content = highlightMarker(language) + content;
         }
@@ -921,10 +1145,30 @@ public final class DiscordNotifier {
             boolean suppressNotifications,
             boolean highlighted,
             String mentionMode) {
+        return buildSingleEmbedJson(
+                playerName, itemDisplayName, record, worldFirst, zone, language, suppressNotifications,
+                highlighted, mentionMode, DiscordPostFormat.DEFAULT, null, null);
+    }
+
+    /** step 7 PR-6: single-record embed with F-150-105/106/107/108 formatting options. */
+    static String buildSingleEmbedJson(
+            String playerName,
+            String itemDisplayName,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            String language,
+            boolean suppressNotifications,
+            boolean highlighted,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            @Nullable TargetKey target) {
         String safeName = playerName != null ? playerName : "";
         String safeItem = itemDisplayName != null ? itemDisplayName : "";
         String escapedName = TextEscaping.escapeDiscordMarkdown(safeName);
         String escapedItem = TextEscaping.escapeDiscordMarkdown(safeItem);
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
 
         String title = TextEscaping.truncateUtf16(safeItem, EMBED_TITLE_MAX_CHARS);
         String descKey = worldFirst
@@ -933,12 +1177,28 @@ public final class DiscordNotifier {
         String description = TextEscaping.truncateUtf16(
                 ServerLang.formatForLang(language, descKey, escapedName, escapedItem),
                 EMBED_DESCRIPTION_MAX_CHARS);
+        if (effective.hasEmbedDescriptionTemplate() && target != null) {
+            // D-150-275: substitution before escape/truncation (the helper escapes).
+            description = TextEscaping.truncateUtf16(
+                    DiscordTemplateLogic.orFallback(
+                            DiscordTemplateLogic.render(
+                                    effective.embedDescriptionTemplate(), playerName, playerUuid,
+                                    target.itemId(), target.count(),
+                                    Playtime.formatRecord(record, zone), worldFirst),
+                            description),
+                    EMBED_DESCRIPTION_MAX_CHARS);
+        }
         int color = worldFirst ? COLOR_WORLD_FIRST
                 : (highlighted ? COLOR_HIGHLIGHTED : COLOR_NORMAL);
 
         JsonObject embed = buildRecordEmbed(title, description, color, safeName, record, zone, language);
+        applyEmbedFieldOrder(embed, record, effective.normalizedEmbedFieldOrder());
+        applyEmbedAuthor(embed, safeName, playerUuid, effective);
         return buildEmbedsJson(
-                embed, shouldSuppressRecordNotifications(suppressNotifications, worldFirst), mentionMode);
+                embed, shouldSuppressRecordNotifications(suppressNotifications, worldFirst), mentionMode,
+                threadNameFor(effective, playerName,
+                        target != null ? target.itemId() : null,
+                        target != null ? target.count() : 0, null));
     }
 
     /**
@@ -992,22 +1252,46 @@ public final class DiscordNotifier {
             boolean highlighted,
             int maxTargetsPerPost,
             String mentionMode) {
+        return buildGroupedPayloadJson(
+                playerName, entries, zone, useEmbeds, language, itemDisplayNameResolver,
+                suppressNotifications, highlighted, maxTargetsPerPost, mentionMode,
+                DiscordPostFormat.DEFAULT, null);
+    }
+
+    /** step 7 PR-6: grouped payload with the F-150-105/106/107/108 options applied. */
+    static String buildGroupedPayloadJson(
+            String playerName,
+            List<MilestoneEntry> entries,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            boolean suppressNotifications,
+            boolean highlighted,
+            int maxTargetsPerPost,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid) {
         if (entries == null || entries.isEmpty()) {
             return "";
         }
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
         boolean suppress = shouldSuppressGroupedNotifications(suppressNotifications, entries);
         boolean highlight = DiscordDeliveryPolicy.shouldHighlightGrouped(anyWorldFirst(entries), highlighted);
+        TargetKey first = entries.get(0).target();
         if (useEmbeds) {
             return buildGroupedEmbedJson(
                     playerName, entries, zone, language, itemDisplayNameResolver, suppress,
-                    highlight, maxTargetsPerPost, mentionMode);
+                    highlight, maxTargetsPerPost, mentionMode, effective, playerUuid);
         }
         String content = buildGroupedPlainTextContent(
                 playerName, entries, zone, language, highlight, maxTargetsPerPost);
         if (content.isEmpty()) {
             return "";
         }
-        return buildPlainTextJson(content, suppress, mentionMode);
+        return buildPlainTextJson(content, suppress, mentionMode,
+                threadNameFor(effective, playerName, first != null ? first.itemId() : null,
+                        first != null ? first.count() : 0, null));
     }
 
     static String buildGroupedPlainTextContent(
@@ -1081,9 +1365,28 @@ public final class DiscordNotifier {
             boolean highlighted,
             int maxTargetsPerPost,
             String mentionMode) {
+        return buildGroupedEmbedJson(
+                playerName, entries, zone, language, itemDisplayNameResolver, suppressNotifications,
+                highlighted, maxTargetsPerPost, mentionMode, DiscordPostFormat.DEFAULT, null);
+    }
+
+    /** step 7 PR-6: grouped embed with the F-150-105/106/107/108 options applied. */
+    static String buildGroupedEmbedJson(
+            String playerName,
+            List<MilestoneEntry> entries,
+            ZoneId zone,
+            String language,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            boolean suppressNotifications,
+            boolean highlighted,
+            int maxTargetsPerPost,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid) {
         if (entries == null || entries.isEmpty()) {
             return "";
         }
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
         String safeName = playerName != null ? playerName : "";
         Function<TargetKey, String> resolver = itemDisplayNameResolver != null
                 ? itemDisplayNameResolver
@@ -1121,7 +1424,12 @@ public final class DiscordNotifier {
 
         JsonObject embed = buildRecordEmbed(
                 title, description, color, safeName, entries.get(0).record(), zone, language);
-        return buildEmbedsJson(embed, suppressNotifications && !anyWorldFirst, mentionMode);
+        applyEmbedFieldOrder(embed, entries.get(0).record(), effective.normalizedEmbedFieldOrder());
+        applyEmbedAuthor(embed, safeName, playerUuid, effective);
+        TargetKey first = entries.get(0).target();
+        return buildEmbedsJson(embed, suppressNotifications && !anyWorldFirst, mentionMode,
+                threadNameFor(effective, playerName, first != null ? first.itemId() : null,
+                        first != null ? first.count() : 0, null));
     }
 
     private static JsonObject buildRecordEmbed(
@@ -1165,6 +1473,140 @@ public final class DiscordNotifier {
         return embed;
     }
 
+    /**
+     * F-150-106 (N203): reorders the already-built {@code fields} array without adding or removing
+     * any field. {@code buildRecordEmbed} itself is deliberately unchanged (spec item 3).
+     */
+    private static void applyEmbedFieldOrder(
+            JsonObject embed, MilestoneRecord record, String configuredOrder) {
+        if (embed == null || record == null) {
+            return;
+        }
+        JsonArray fields = embed.getAsJsonArray("fields");
+        if (fields == null || fields.isEmpty()) {
+            return;
+        }
+        List<String> present = new ArrayList<>(3);
+        present.add("playtime");
+        if (record.hasDay()) {
+            present.add("day");
+        }
+        if (record.hasEpoch()) {
+            present.add("date");
+        }
+        if (present.size() != fields.size()) {
+            return;
+        }
+        List<String> ordered = DiscordDigestLogic.orderEmbedFieldIds(configuredOrder, present);
+        if (ordered.equals(present)) {
+            return;
+        }
+        Map<String, JsonObject> byId = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < present.size(); i++) {
+            byId.put(present.get(i), fields.get(i).getAsJsonObject());
+        }
+        JsonArray reordered = new JsonArray();
+        for (String id : ordered) {
+            JsonObject field = byId.get(id);
+            if (field != null) {
+                reordered.add(field);
+            }
+        }
+        embed.add("fields", reordered);
+    }
+
+    /**
+     * F-150-107 (N126): adds exactly one {@code author} object ({@code name} + {@code icon_url})
+     * when the avatar template is enabled and valid. The mod never fetches the image; Discord
+     * resolves the URL. A blank/invalid template or a null UUID adds nothing (shipped payload).
+     */
+    private static void applyEmbedAuthor(
+            JsonObject embed, String playerName, @Nullable UUID playerUuid, DiscordPostFormat format) {
+        if (embed == null || playerUuid == null || format == null || !format.hasAvatarTemplate()) {
+            return;
+        }
+        DiscordAvatarTemplate.Result avatar =
+                DiscordAvatarTemplate.render(format.avatarUrlTemplate(), playerName, playerUuid);
+        if (!avatar.isReady()) {
+            return;
+        }
+        JsonObject author = new JsonObject();
+        author.addProperty("name", TextEscaping.truncateUtf16(
+                TextEscaping.escapeDiscordMarkdown(playerName != null ? playerName : ""),
+                EMBED_AUTHOR_NAME_MAX_CHARS));
+        author.addProperty("icon_url", avatar.url());
+        embed.add("author", author);
+    }
+
+    /**
+     * F-150-108 (N123): renders the optional {@code thread_name}. Returns {@code null} when no
+     * template is configured or it is invalid, so the payload stays unchanged. Never called for
+     * digest payloads.
+     */
+    @Nullable
+    private static String threadNameFor(
+            DiscordPostFormat format,
+            @Nullable String playerName,
+            @Nullable String itemId,
+            int count,
+            @Nullable String presetId) {
+        if (format == null || !format.hasThreadNameTemplate()) {
+            return null;
+        }
+        DiscordThreadNameLogic.Result result =
+                DiscordThreadNameLogic.render(format.threadNameTemplate(), playerName, itemId, count, presetId);
+        return result.isReady() ? result.name() : null;
+    }
+
+    /**
+     * F-150-105/107/108: warns about an unusable configured template without ever logging the
+     * template body or the rendered URL (only the localized message key).
+     */
+    private static void warnInvalidTemplates(
+            DiscordPostFormat format,
+            String playerName,
+            @Nullable UUID playerUuid,
+            TargetKey target,
+            MilestoneRecord record,
+            boolean worldFirst,
+            @Nullable String presetId,
+            String language,
+            @Nullable Consumer<String> warnLogger) {
+        if (format == null || warnLogger == null) {
+            return;
+        }
+        String itemId = target != null ? target.itemId() : null;
+        int count = target != null ? target.count() : 0;
+        String playtime = target != null && record != null ? Playtime.formatRecord(record, null) : null;
+        boolean invalidWording = false;
+        if (format.hasMessageTemplate()) {
+            invalidWording |= !DiscordTemplateLogic.render(
+                    format.messageTemplate(), playerName, playerUuid, itemId, count, playtime, worldFirst).isReady();
+        }
+        if (format.hasEmbedDescriptionTemplate()) {
+            invalidWording |= !DiscordTemplateLogic.render(
+                    format.embedDescriptionTemplate(), playerName, playerUuid, itemId, count, playtime, worldFirst).isReady();
+        }
+        if (invalidWording) {
+            warnLogger.accept(ServerLang.formatForLang(
+                    language, "message.itemmilestonelog.discord_template_invalid"));
+        }
+        if (format.hasAvatarTemplate()
+                && !DiscordAvatarTemplate.render(
+                        format.avatarUrlTemplate(), playerName, playerUuid).isReady()) {
+            warnLogger.accept(ServerLang.formatForLang(
+                    language, "message.itemmilestonelog.discord_avatar_invalid"));
+        }
+        if (format.hasThreadNameTemplate()) {
+            DiscordThreadNameLogic.Result thread = DiscordThreadNameLogic.render(
+                    format.threadNameTemplate(), playerName, itemId, count, presetId);
+            if (thread.isReady() && thread.truncated()) {
+                warnLogger.accept(ServerLang.formatForLang(
+                        language, "message.itemmilestonelog.discord_thread_name_truncated"));
+            }
+        }
+    }
+
     static JsonObject buildInlineField(String name, String value) {
         JsonObject field = new JsonObject();
         field.addProperty("name", TextEscaping.truncateUtf16(name != null ? name : "", EMBED_FIELD_NAME_MAX_CHARS));
@@ -1182,12 +1624,22 @@ public final class DiscordNotifier {
     }
 
     static String buildPlainTextJson(String content, boolean suppressNotifications, String mentionMode) {
+        return buildPlainTextJson(content, suppressNotifications, mentionMode, null);
+    }
+
+    /** step 7 PR-6 (F-150-108): adds the optional top-level {@code thread_name} sibling field. */
+    static String buildPlainTextJson(
+            String content,
+            boolean suppressNotifications,
+            String mentionMode,
+            @Nullable String threadName) {
         JsonObject body = new JsonObject();
         body.addProperty("content", TextEscaping.truncateUtf16(content != null ? content : "", PLAIN_CONTENT_MAX_CHARS));
         body.add("allowed_mentions", allowedMentions(mentionMode));
         if (suppressNotifications) {
             body.addProperty("flags", SUPPRESS_NOTIFICATIONS);
         }
+        addThreadName(body, threadName);
         return body.toString();
     }
 
@@ -1200,6 +1652,15 @@ public final class DiscordNotifier {
     }
 
     static String buildEmbedsJson(JsonObject embed, boolean suppressNotifications, String mentionMode) {
+        return buildEmbedsJson(embed, suppressNotifications, mentionMode, null);
+    }
+
+    /** step 7 PR-6 (F-150-108): adds the optional top-level {@code thread_name} sibling field. */
+    static String buildEmbedsJson(
+            JsonObject embed,
+            boolean suppressNotifications,
+            String mentionMode,
+            @Nullable String threadName) {
         JsonObject body = new JsonObject();
         JsonArray embeds = new JsonArray();
         embeds.add(embed);
@@ -1208,7 +1669,18 @@ public final class DiscordNotifier {
         if (suppressNotifications) {
             body.addProperty("flags", SUPPRESS_NOTIFICATIONS);
         }
+        addThreadName(body, threadName);
         return body.toString();
+    }
+
+    /**
+     * F-150-108 (N123): {@code thread_name} is a top-level sibling of {@code embeds}/{@code content},
+     * never an embed field. A blank/null value adds nothing (shipped payload unchanged).
+     */
+    private static void addThreadName(JsonObject body, @Nullable String threadName) {
+        if (threadName != null && !threadName.isBlank()) {
+            body.addProperty("thread_name", threadName);
+        }
     }
 
     private static JsonObject allowedMentions(String mentionMode) {
@@ -1259,14 +1731,32 @@ public final class DiscordNotifier {
             boolean useEmbeds,
             String language,
             String mentionMode) {
+        return buildPresetCompletionPayloadJson(
+                playerName, preset, epochMillis, useEmbeds, language, mentionMode, DiscordPostFormat.DEFAULT);
+    }
+
+    /** step 7 PR-6 (F-150-108): preset completion posts may carry a thread_name (never a digest). */
+    static String buildPresetCompletionPayloadJson(
+            String playerName,
+            @Nullable Presets.PresetDefinition preset,
+            long epochMillis,
+            boolean useEmbeds,
+            String language,
+            String mentionMode,
+            DiscordPostFormat format) {
         if (preset == null) {
             return "";
         }
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
+        String threadName = threadNameFor(
+                effective, playerName, null, 0, preset.id());
         if (useEmbeds) {
-            return buildPresetCompletionEmbedJson(playerName, preset, epochMillis, language, mentionMode);
+            return buildPresetCompletionEmbedJson(
+                    playerName, preset, epochMillis, language, mentionMode, threadName);
         }
         return buildPlainTextJson(
-                buildPresetCompletionPlainTextContent(playerName, preset, language), false, mentionMode);
+                buildPresetCompletionPlainTextContent(playerName, preset, language), false, mentionMode,
+                threadName);
     }
 
     static String buildPresetCompletionPlainTextContent(
@@ -1299,6 +1789,17 @@ public final class DiscordNotifier {
             long epochMillis,
             String language,
             String mentionMode) {
+        return buildPresetCompletionEmbedJson(playerName, preset, epochMillis, language, mentionMode, null);
+    }
+
+    /** step 7 PR-6 (F-150-108): embed overload carrying the already-rendered thread_name. */
+    static String buildPresetCompletionEmbedJson(
+            String playerName,
+            @Nullable Presets.PresetDefinition preset,
+            long epochMillis,
+            String language,
+            String mentionMode,
+            @Nullable String threadName) {
         if (preset == null) {
             return "";
         }
@@ -1325,7 +1826,7 @@ public final class DiscordNotifier {
         if (epochMillis > 0L) {
             embed.addProperty("timestamp", Instant.ofEpochMilli(epochMillis).toString());
         }
-        return buildEmbedsJson(embed, false, mentionMode);
+        return buildEmbedsJson(embed, false, mentionMode, threadName);
     }
 
     /**
@@ -1648,18 +2149,45 @@ public final class DiscordNotifier {
      * and F4 embed mode.
      */
     static String buildTestPayloadJson(boolean useEmbeds, String language, @Nullable Instant timestamp) {
+        return buildTestPayloadJson(useEmbeds, language, timestamp, Config.discordPostFormat());
+    }
+
+    /**
+     * step 7 PR-6: {@code /milestonelog discordtest payload} previews the configured wording template
+     * (F-150-105 item 5). It still never sends anything; with no template the payload is unchanged.
+     */
+    static String buildTestPayloadJson(
+            boolean useEmbeds,
+            String language,
+            @Nullable Instant timestamp,
+            DiscordPostFormat format) {
+        DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
         String message = ServerLang.formatForLang(language, "discord.itemmilestonelog.test");
+        if (effective.hasMessageTemplate()) {
+            message = DiscordTemplateLogic.orFallback(
+                    DiscordTemplateLogic.render(
+                            effective.messageTemplate(), null, null, null, 0, null, false),
+                    message);
+        }
+        String threadName = threadNameFor(effective, null, null, 0, null);
         if (!useEmbeds) {
-            return buildPlainTextJson(message);
+            return buildPlainTextJson(message, false, DiscordMentionPolicy.NONE, threadName);
         }
         String title = ServerLang.formatForLang(language, "discord.itemmilestonelog.test.title");
+        String description = message;
+        if (effective.hasEmbedDescriptionTemplate()) {
+            description = DiscordTemplateLogic.orFallback(
+                    DiscordTemplateLogic.render(
+                            effective.embedDescriptionTemplate(), null, null, null, 0, null, false),
+                    message);
+        }
         JsonObject embed = new JsonObject();
         embed.addProperty("title", TextEscaping.truncateUtf16(title, EMBED_TITLE_MAX_CHARS));
-        embed.addProperty("description", TextEscaping.truncateUtf16(message, EMBED_DESCRIPTION_MAX_CHARS));
+        embed.addProperty("description", TextEscaping.truncateUtf16(description, EMBED_DESCRIPTION_MAX_CHARS));
         embed.addProperty("color", COLOR_NORMAL);
         Instant sendTime = timestamp != null ? timestamp : Instant.now();
         embed.addProperty("timestamp", sendTime.toString());
-        return buildEmbedsJson(embed);
+        return buildEmbedsJson(embed, false, DiscordMentionPolicy.NONE, threadName);
     }
 
     /**

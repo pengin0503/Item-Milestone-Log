@@ -325,6 +325,33 @@ class DiscordDigestLogicTest {
     }
 
     @Test
+    void embedFieldOrderDefaultReversePartialAndInvalidFallback() {
+        assertEquals("playtime,day,date", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER);
+        assertEquals("playtime,day,date",
+                DiscordDigestLogic.normalizeEmbedFieldOrder(DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER));
+        assertEquals(List.of("playtime", "day", "date"), DiscordDigestLogic.orderEmbedFieldIds(
+                DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, List.of("playtime", "day", "date")));
+
+        assertEquals("date,day,playtime", DiscordDigestLogic.normalizeEmbedFieldOrder("date,day,playtime"));
+        assertEquals(List.of("date", "day", "playtime"), DiscordDigestLogic.orderEmbedFieldIds(
+                "date,day,playtime", List.of("playtime", "day", "date")));
+
+        // Fields the builder did not add are simply skipped by the reorder helper.
+        assertEquals(List.of("date", "playtime"), DiscordDigestLogic.orderEmbedFieldIds(
+                "date,day,playtime", List.of("playtime", "date")));
+
+        // Missing identifiers are appended in shipped order so a field is never dropped.
+        assertEquals("date,playtime,day", DiscordDigestLogic.normalizeEmbedFieldOrder("date"));
+        assertEquals(List.of("date", "playtime", "day"), DiscordDigestLogic.orderEmbedFieldIds(
+                "date", List.of("playtime", "day", "date")));
+
+        for (String invalid : new String[] {null, "", "  ", "bogus", "playtime,playtime", "day,month"}) {
+            assertFalse(DiscordDigestLogic.isValidEmbedFieldOrder(invalid), String.valueOf(invalid));
+            assertEquals("playtime,day,date", DiscordDigestLogic.normalizeEmbedFieldOrder(invalid));
+        }
+    }
+
+    @Test
     void tickThrottlerFiresOncePerIntervalAndResetsCleanly() {
         DiscordDigestLogic.TickThrottler throttler = new DiscordDigestLogic.TickThrottler(3);
         assertFalse(throttler.tick());

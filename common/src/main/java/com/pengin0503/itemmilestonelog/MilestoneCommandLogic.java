@@ -151,6 +151,22 @@ public final class MilestoneCommandLogic {
         return renderResolved(template, playerName, values);
     }
 
+    /**
+     * step 7 PR-6: renders an arbitrary placeholder table with the shared F7 single-pass engine and
+     * the same player-name validation. Used by the Discord message / avatar / thread-name templates
+     * so that no second substitution engine is introduced (F-150-105/107/108).
+     *
+     * <p>The caller owns the placeholder names and order; this method never adds a placeholder.
+     * When {@code template} is null/blank the result is {@link RenderResult#DISABLED}; when the
+     * template contains {@code %player%} and {@code playerName} is unsafe, the result is
+     * {@link RenderResult#INVALID_PLAYER_NAME}.
+     */
+    public static RenderResult renderWithPlaceholders(
+            String template, String playerName, Map<String, String> placeholders) {
+        Map<String, String> values = placeholders == null ? Map.of() : new LinkedHashMap<>(placeholders);
+        return renderResolved(template, playerName, values);
+    }
+
     /** Single-pass placeholder substitution shared by F7 and the N13/N109 hook templates. */
     private static RenderResult renderResolved(String template, String playerName, Map<String, String> values) {
         if (template == null) {

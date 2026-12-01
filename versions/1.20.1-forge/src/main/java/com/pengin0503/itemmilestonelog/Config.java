@@ -536,6 +536,42 @@ public final class Config {
                     "World-first records are never excluded; preset completions, digests and tests are unaffected.")
             .defineListAllowEmpty("discordExcludeTargets", List.of(), Config::validateTargetEntry);
 
+
+    // ---- 1.5.0 step 7 PR-6: Discord customization (F-150-105/106/107/108, tail-only; never reorder) ----
+    /** F-150-105 (N75): optional plain-text wording template; empty keeps the shipped localized text. */
+    public static final ForgeConfigSpec.ConfigValue<String> DISCORD_MESSAGE_TEMPLATE = BUILDER
+            .comment("Optional Discord plain-text template; empty keeps the shipped localized wording.",
+                    "Placeholders: %player%, %uuid%, %item%, %count%, %playtime%, %worldfirst%.",
+                    "An empty or unsafe template falls back to the shipped wording.")
+            .define("discordMessageTemplate", "");
+
+    /** F-150-105 (N75): optional embed-description template; empty keeps the shipped localized text. */
+    public static final ForgeConfigSpec.ConfigValue<String> DISCORD_EMBED_DESCRIPTION_TEMPLATE = BUILDER
+            .comment("Optional Discord embed-description template; empty keeps the shipped localized wording.",
+                    "Placeholders: %player%, %uuid%, %item%, %count%, %playtime%, %worldfirst%.",
+                    "An empty or unsafe template falls back to the shipped wording.")
+            .define("discordEmbedDescriptionTemplate", "");
+
+    /** F-150-106 (N203): record-embed field order; default preserves the shipped Playtime/Day/Date order. */
+    public static final ForgeConfigSpec.ConfigValue<String> DISCORD_EMBED_FIELD_ORDER = BUILDER
+            .comment("Order of the Discord record-embed fields: a comma-separated list of playtime, day, date.",
+                    "The default \"playtime,day,date\" keeps the shipped payload. Invalid values fall back to it.")
+            .define("discordEmbedFieldOrder", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER,
+                    Config::validateDiscordEmbedFieldOrder);
+
+    /** F-150-107 (N126): optional embed-author avatar URL template; empty disables the feature. */
+    public static final ForgeConfigSpec.ConfigValue<String> DISCORD_AVATAR_URL_TEMPLATE = BUILDER
+            .comment("Optional HTTPS avatar URL template for record embeds; empty keeps the shipped payload.",
+                    "Placeholders: %player%, %uuid%. Only public HTTPS hosts are accepted; invalid values are ignored.")
+            .define("discordAvatarUrlTemplate", "");
+
+    /** F-150-108 (N123): optional forum thread_name template; empty sends no thread_name. */
+    public static final ForgeConfigSpec.ConfigValue<String> DISCORD_THREAD_NAME_TEMPLATE = BUILDER
+            .comment("Optional forum thread_name template; empty sends no thread_name.",
+                    "Placeholders: %player%, %item%, %count%, %preset%. Names are capped at 100 characters.",
+                    "Digest posts never send thread_name.")
+            .define("discordThreadNameTemplate", "");
+
     static final ForgeConfigSpec SPEC = BUILDER.build();
 
     private record ThresholdsCache(List<? extends Integer> source, List<Integer> normalized) {
@@ -556,6 +592,10 @@ public final class Config {
             }
         }
         return false;
+    }
+
+    static boolean validateDiscordEmbedFieldOrder(Object obj) {
+        return obj instanceof String s && DiscordDigestLogic.isValidEmbedFieldOrder(s);
     }
 
     static boolean validateTargetEntry(Object obj) {
@@ -837,6 +877,66 @@ public final class Config {
         } catch (IllegalStateException notLoaded) {
             return List.of();
         }
+    }
+
+    /** F-150-105 (N75): {@link #DISCORD_MESSAGE_TEMPLATE}, or empty while the config is not loaded yet. */
+    public static String discordMessageTemplate() {
+        try {
+            return DISCORD_MESSAGE_TEMPLATE.get();
+        } catch (IllegalStateException notLoaded) {
+            return "";
+        }
+    }
+
+    /** F-150-105 (N75): {@link #DISCORD_EMBED_DESCRIPTION_TEMPLATE}, or empty before config load. */
+    public static String discordEmbedDescriptionTemplate() {
+        try {
+            return DISCORD_EMBED_DESCRIPTION_TEMPLATE.get();
+        } catch (IllegalStateException notLoaded) {
+            return "";
+        }
+    }
+
+    /** F-150-106 (N203): {@link #DISCORD_EMBED_FIELD_ORDER}, normalized to a valid order. */
+    public static String discordEmbedFieldOrder() {
+        try {
+            return DiscordDigestLogic.normalizeEmbedFieldOrder(DISCORD_EMBED_FIELD_ORDER.get());
+        } catch (IllegalStateException notLoaded) {
+            return DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER;
+        }
+    }
+
+    /** F-150-107 (N126): {@link #DISCORD_AVATAR_URL_TEMPLATE}, or empty before config load. */
+    public static String discordAvatarUrlTemplate() {
+        try {
+            return DISCORD_AVATAR_URL_TEMPLATE.get();
+        } catch (IllegalStateException notLoaded) {
+            return "";
+        }
+    }
+
+    /** F-150-108 (N123): {@link #DISCORD_THREAD_NAME_TEMPLATE}, or empty before config load. */
+    public static String discordThreadNameTemplate() {
+        try {
+            return DISCORD_THREAD_NAME_TEMPLATE.get();
+        } catch (IllegalStateException notLoaded) {
+            return "";
+        }
+    }
+
+    /**
+     * step 7 PR-6: snapshots the five Discord presentation options for one payload build.
+     * Avatar permission is per player and is applied by the caller via
+     * {@link DiscordPostFormat#withAvatarAllowed(boolean)}.
+     */
+    public static DiscordPostFormat discordPostFormat() {
+        return new DiscordPostFormat(
+                discordMessageTemplate(),
+                discordEmbedDescriptionTemplate(),
+                discordEmbedFieldOrder(),
+                discordAvatarUrlTemplate(),
+                discordThreadNameTemplate(),
+                true);
     }
 
     /**
