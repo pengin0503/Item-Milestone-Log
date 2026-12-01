@@ -235,6 +235,27 @@ public final class RankingStatsModel {
         return Math.max(0L, (long) ticks - (long) baseTicks);
     }
 
+    // ------------------------------------------------------------- N124 world-first delta
+
+    /** Sentinel returned by {@link #worldFirstDeltaMillis} when a delta cannot be computed. */
+    public static final long DELTA_NONE = -1L;
+
+    /**
+     * F-150-109 (N124): wall-clock difference between a player's record and the world-first
+     * record for the same target, clamped to zero. Both arguments are epoch milliseconds;
+     * an unknown epoch ({@code <= 0}) on either side yields {@link #DELTA_NONE}. No holder name
+     * is involved, so lookup-visibility rules are untouched (D-150-270).
+     *
+     * <p>This is deliberately a new helper; {@link #gapsFor} and its private playtime-based gap
+     * calculation are unchanged.
+     */
+    public static long worldFirstDeltaMillis(long recordEpochMillis, long worldFirstEpochMillis) {
+        if (recordEpochMillis <= 0L || worldFirstEpochMillis <= 0L) {
+            return DELTA_NONE;
+        }
+        return Math.max(0L, recordEpochMillis - worldFirstEpochMillis);
+    }
+
     // ------------------------------------------------------------- N92 whohas
 
     /** One visibility-filtered player, with only the records and effective targets needed for N92. */

@@ -437,4 +437,22 @@ class RankingStatsModelTest {
         assertEquals(9L, capped.get(9).gapTicks());
         assertTrue(RankingStatsModel.firstsClose(worldFirsts, players, 0).isEmpty());
     }
+
+    @Test
+    void worldFirstDeltaClampsAndReturnsNoneForUnknownEpochs() {
+        // F-150-109 (N124): record epoch - world-first epoch, clamped to zero.
+        assertEquals(3_600_000L, RankingStatsModel.worldFirstDeltaMillis(1_700_003_600_000L, 1_700_000_000_000L));
+        assertEquals(0L, RankingStatsModel.worldFirstDeltaMillis(1_700_000_000_000L, 1_700_000_000_000L));
+        assertEquals(0L, RankingStatsModel.worldFirstDeltaMillis(1_699_999_000_000L, 1_700_000_000_000L));
+        // Unknown epoch on either side cannot produce a delta.
+        assertEquals(RankingStatsModel.DELTA_NONE,
+                RankingStatsModel.worldFirstDeltaMillis(0L, 1_700_000_000_000L));
+        assertEquals(RankingStatsModel.DELTA_NONE,
+                RankingStatsModel.worldFirstDeltaMillis(1_700_000_000_000L, 0L));
+        assertEquals(RankingStatsModel.DELTA_NONE,
+                RankingStatsModel.worldFirstDeltaMillis(0L, 0L));
+        // The existing gap helper is untouched.
+        assertEquals(new RankingStatsModel.TimeGap(-1L, -1L),
+                RankingStatsModel.gapsFor(List.of(), -1).self());
+    }
 }

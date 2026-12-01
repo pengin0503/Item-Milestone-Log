@@ -28,7 +28,9 @@ class ConfigurationScreenLangTest {
             "discordWebhookUrl",
             "discordWorldFirstWebhookUrl",
             // F-150-107: URL keys stay off the generic screen per the existing URL-key policy.
-            "discordAvatarUrlTemplate");
+            "discordAvatarUrlTemplate",
+            // F-150-110: the generic webhook URL is a secret and stays off the screen too.
+            "genericWebhookUrl");
 
     @Test
     void everySettingShownOnTheConfigurationScreenHasATranslatedNameAndTooltip() throws Exception {

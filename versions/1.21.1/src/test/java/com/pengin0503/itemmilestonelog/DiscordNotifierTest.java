@@ -3069,4 +3069,98 @@ class DiscordNotifierTest {
                         Instant.ofEpochMilli(EPOCH_2023_11_14), DiscordPostFormat.DEFAULT));
     }
 
+
+    @Test
+    void worldFirstDeltaIsAppendedOnlyToNonWorldFirstSinglePosts() {
+        MilestoneRecord rec = new MilestoneRecord(72_000, 1L, EPOCH_2023_11_14);
+        long worldFirstEpoch = EPOCH_2023_11_14 - 3_600_000L; // exactly one hour earlier
+        TargetKey diamond = TargetKey.of("minecraft:diamond");
+
+        // Default overload (no world-first epoch) stays byte-identical.
+        JsonObject baseline = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, null, rec, false, ZoneOffset.UTC, false, "en_us")).getAsJsonObject();
+        assertEquals("★ Milestone recorded: Alice obtained minecraft:diamond at 1h 00m 00s (Day 2, 2023-11-14)",
+                baseline.get("content").getAsString());
+
+        JsonObject withDelta = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, null, rec, false, ZoneOffset.UTC, false, "en_us",
+                false, false, DiscordMentionPolicy.NONE, DiscordPostFormat.DEFAULT, null, worldFirstEpoch))
+                .getAsJsonObject();
+        assertEquals("★ Milestone recorded: Alice obtained minecraft:diamond at 1h 00m 00s (Day 2, 2023-11-14)"
+                + "\nTime since world first: 1h 00m 00s", withDelta.get("content").getAsString());
+
+        // World-first posts never get the line, even with an epoch supplied.
+        JsonObject worldFirst = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, null, rec, true, ZoneOffset.UTC, false, "en_us",
+                false, false, DiscordMentionPolicy.NONE, DiscordPostFormat.DEFAULT, null, worldFirstEpoch))
+                .getAsJsonObject();
+        assertFalse(worldFirst.get("content").getAsString().contains("Time since world first"));
+
+        // Embed mode appends the delta as the last description line.
+        JsonObject embed = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, "Diamond", rec, false, ZoneOffset.UTC, true, "en_us",
+                false, false, DiscordMentionPolicy.NONE, DiscordPostFormat.DEFAULT, null, worldFirstEpoch))
+                .getAsJsonObject().getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertTrue(embed.get("description").getAsString()
+                .endsWith("\nTime since world first: 1h 00m 00s"));
+
+        // A configured wording template fully replaces the content, so the automatic line is gone
+        // (D-150-299: users can remove the delta through the template).
+        DiscordPostFormat custom = new DiscordPostFormat(
+                "Custom %item%", "", DiscordDigestLogic.DEFAULT_EMBED_FIELD_ORDER, "", "", true);
+        JsonObject templated = JsonParser.parseString(DiscordNotifier.buildSinglePayloadJson(
+                "Alice", diamond, null, rec, false, ZoneOffset.UTC, false, "en_us",
+                false, false, DiscordMentionPolicy.NONE, custom, null, worldFirstEpoch)).getAsJsonObject();
+        assertEquals("Custom minecraft:diamond", templated.get("content").getAsString());
+
+        // Grouped and digest payload builders have no delta parameter and stay unchanged.
+        String grouped = DiscordNotifier.buildGroupedPayloadJson("Alice",
+                List.of(new DiscordNotifier.MilestoneEntry(diamond, rec, false)), ZoneOffset.UTC);
+        assertFalse(grouped.contains("Time since world first"));
+        String digest = DiscordNotifier.buildDigestPayloadJson(
+                List.of(new DiscordDigestLogic.DigestEntry(UUID.randomUUID(), "Alice",
+                        "minecraft:diamond", 1, 72_000, 1L, EPOCH_2023_11_14, false)),
+                7, ZoneOffset.UTC, EPOCH_2023_11_14 + 1000L, false, "en_us", TargetKey::formatDisplayId);
+        assertFalse(digest.contains("Time since world first"));
+    }
+
+    @Test
+    void digestWeeklyHighlightIsOptInAndAddsExactlyOneLeadingLine() {
+        List<DiscordDigestLogic.DigestEntry> entries = List.of(
+                new DiscordDigestLogic.DigestEntry(UUID.randomUUID(), "Alice",
+                        "minecraft:diamond", 1, 72_000, 1L, EPOCH_2023_11_14, true),
+                new DiscordDigestLogic.DigestEntry(UUID.randomUUID(), "Alice",
+                        "minecraft:gold_ingot", 1, 72_000, 1L, EPOCH_2023_11_14 + 1L, false),
+                new DiscordDigestLogic.DigestEntry(UUID.randomUUID(), "Bob",
+                        "minecraft:iron_ingot", 1, 72_000, 1L, EPOCH_2023_11_14 + 2L, false));
+        DiscordDigestLogic.WeeklyHighlight highlight = new DiscordDigestLogic.WeeklyHighlight(1, "Alice", 3);
+
+        JsonObject off = JsonParser.parseString(DiscordNotifier.buildDigestPayloadJson(
+                entries, 7, ZoneOffset.UTC, EPOCH_2023_11_14 + 3000L, false, "en_us",
+                TargetKey::formatDisplayId)).getAsJsonObject();
+        assertFalse(off.get("content").getAsString().contains("Weekly highlight"));
+        assertEquals("Milestones in the last 7 day(s)", off.get("content").getAsString().split("\n")[0]);
+
+        JsonObject on = JsonParser.parseString(DiscordNotifier.buildDigestPayloadJson(
+                entries, 7, ZoneOffset.UTC, EPOCH_2023_11_14 + 3000L, false, "en_us",
+                TargetKey::formatDisplayId, DiscordMentionPolicy.NONE, highlight)).getAsJsonObject();
+        String[] lines = on.get("content").getAsString().split("\n");
+        assertEquals("Weekly highlight: 1 world-first(s), top player Alice, 3 milestone(s) total", lines[0]);
+        assertEquals("Milestones in the last 7 day(s)", lines[1]);
+
+        JsonObject onEmbed = JsonParser.parseString(DiscordNotifier.buildDigestPayloadJson(
+                entries, 7, ZoneOffset.UTC, EPOCH_2023_11_14 + 3000L, true, "en_us",
+                k -> "Item " + k.itemId(), DiscordMentionPolicy.NONE, highlight))
+                .getAsJsonObject().getAsJsonArray("embeds").get(0).getAsJsonObject();
+        assertTrue(onEmbed.get("description").getAsString()
+                .startsWith("Weekly highlight: 1 world-first(s), top player Alice, 3 milestone(s) total\n"));
+        assertEquals("Milestones in the last 7 day(s)", onEmbed.get("title").getAsString());
+    }
+
+    @Test
+    void pr7ConfigDefaultsKeepTheShippedBehaviour() {
+        assertEquals("", Config.GENERIC_WEBHOOK_URL.getDefault());
+        assertEquals(GenericWebhookPayload.SCHEMA_DISCORD, Config.GENERIC_WEBHOOK_SCHEMA.getDefault());
+        assertEquals(Boolean.FALSE, Config.DISCORD_DIGEST_WEEKLY_HIGHLIGHT.getDefault());
+    }
 }

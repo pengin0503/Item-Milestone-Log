@@ -541,6 +541,26 @@ public final class Config {
                     "Digest posts never send thread_name.")
             .define("discordThreadNameTemplate", "");
 
+    // ---- 1.5.0 step 7 PR-7: Discord payload additions (F-150-109/110/112, tail-only; never reorder) ----
+    /** F-150-110 (N74): optional generic webhook URL; empty disables the extra output. */
+    public static final ModConfigSpec.ConfigValue<String> GENERIC_WEBHOOK_URL = BUILDER
+            .comment("Optional generic webhook URL (HTTPS, env:VAR_NAME supported); empty disables the generic output.",
+                    "The resolved URL is treated as a secret and is never logged, shown in status or written to disk.")
+            .define("genericWebhookUrl", "");
+
+    /** F-150-110 (N74): generic payload schema; "discord" reuses the exact Discord payload. */
+    public static final ModConfigSpec.ConfigValue<String> GENERIC_WEBHOOK_SCHEMA = BUILDER
+            .comment("Payload schema for the generic webhook: \"discord\" (exact Discord payload), \"slack\" ({\"text\": ...}) or \"minimal\".",
+                    "The default \"discord\" and an empty genericWebhookUrl keep the shipped behaviour unchanged.")
+            .define("genericWebhookSchema", GenericWebhookPayload.SCHEMA_DISCORD,
+                    Config::validateGenericWebhookSchema);
+
+    /** F-150-112 (N76): optional weekly highlight line at the top of a digest; off by default. */
+    public static final ModConfigSpec.BooleanValue DISCORD_DIGEST_WEEKLY_HIGHLIGHT = BUILDER
+            .comment("Prepend one weekly-highlight line to Discord digests (world-first count, top player, total).",
+                    "The fixed 7-day window and the existing digest rows, title and schedule are unchanged.")
+            .define("discordDigestWeeklyHighlight", false);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     private record ThresholdsCache(List<? extends Integer> source, List<Integer> normalized) {
@@ -893,6 +913,33 @@ public final class Config {
         }
     }
 
+    /** F-150-110 (N74): {@link #GENERIC_WEBHOOK_URL}, or empty before config load (feature off). */
+    public static String genericWebhookUrl() {
+        try {
+            return GENERIC_WEBHOOK_URL.get();
+        } catch (IllegalStateException notLoaded) {
+            return "";
+        }
+    }
+
+    /** F-150-110 (N74): {@link #GENERIC_WEBHOOK_SCHEMA}, normalized to a supported schema. */
+    public static String genericWebhookSchema() {
+        try {
+            return GenericWebhookPayload.normalizeSchema(GENERIC_WEBHOOK_SCHEMA.get());
+        } catch (IllegalStateException notLoaded) {
+            return GenericWebhookPayload.SCHEMA_DISCORD;
+        }
+    }
+
+    /** F-150-112 (N76): {@link #DISCORD_DIGEST_WEEKLY_HIGHLIGHT}, or {@code false} before config load. */
+    public static boolean discordDigestWeeklyHighlight() {
+        try {
+            return DISCORD_DIGEST_WEEKLY_HIGHLIGHT.get();
+        } catch (IllegalStateException notLoaded) {
+            return false;
+        }
+    }
+
     /**
      * step 7 PR-6: snapshots the five Discord presentation options for one payload build.
      * Avatar permission is per player and is applied by the caller via
@@ -1211,6 +1258,10 @@ public final class Config {
 
     static boolean validateDiscordLanguage(Object obj) {
         return obj instanceof String s && ServerLang.BUNDLED_LANGUAGES.contains(s);
+    }
+
+    static boolean validateGenericWebhookSchema(Object obj) {
+        return GenericWebhookPayload.isValidSchema(obj);
     }
 
     static boolean validateFirstJoinPreset(Object obj) {

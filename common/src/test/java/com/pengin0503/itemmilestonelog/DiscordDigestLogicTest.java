@@ -363,4 +363,50 @@ class DiscordDigestLogicTest {
         assertFalse(throttler.tick());
         assertTrue(throttler.tick());
     }
+
+    @Test
+    void weeklyHighlightCountsOnlyTheFixedSevenDayWindow() {
+        long now = BASE + 10L * DiscordDigestLogic.MILLIS_PER_DAY;
+        List<DiscordDigestLogic.DigestEntry> entries = List.of(
+                digest(ALICE, "Alice", "minecraft:emerald", false, now - 8L * DiscordDigestLogic.MILLIS_PER_DAY),
+                digest(ALICE, "Alice", "minecraft:diamond", true, now - 6L * DiscordDigestLogic.MILLIS_PER_DAY),
+                digest(ALICE, "Alice", "minecraft:gold", false, now - 5L * DiscordDigestLogic.MILLIS_PER_DAY),
+                digest(BOB, "Bob", "minecraft:iron", false, now - 1L * DiscordDigestLogic.MILLIS_PER_DAY),
+                digest(BOB, "Bob", "minecraft:coal", false, now));
+
+        DiscordDigestLogic.WeeklyHighlight highlight =
+                DiscordDigestLogic.weeklyHighlight(entries, now, uuid -> true);
+        // The 8-day-old row is outside the fixed 7-day window.
+        assertEquals(4, highlight.totalCount());
+        assertEquals(1, highlight.worldFirstCount());
+        // Alice and Bob both have two visible rows; the deterministic tie-break picks Alice.
+        assertEquals("Alice", highlight.topPlayerName());
+    }
+
+    @Test
+    void weeklyHighlightRespectsTheHideFromLookupGateAndEmptyWindows() {
+        long now = BASE;
+        List<DiscordDigestLogic.DigestEntry> entries = List.of(
+                digest(ALICE, "Alice", "minecraft:diamond", false, now - 1000L),
+                digest(ALICE, "Alice", "minecraft:gold", true, now - 2000L),
+                digest(BOB, "Bob", "minecraft:iron", false, now - 3000L));
+
+        DiscordDigestLogic.WeeklyHighlight hiddenAlice = DiscordDigestLogic.weeklyHighlight(
+                entries, now, uuid -> !uuid.equals(ALICE));
+        assertEquals(3, hiddenAlice.totalCount());
+        assertEquals(1, hiddenAlice.worldFirstCount());
+        assertEquals("Bob", hiddenAlice.topPlayerName());
+
+        DiscordDigestLogic.WeeklyHighlight empty =
+                DiscordDigestLogic.weeklyHighlight(List.of(), now, uuid -> true);
+        assertEquals(0, empty.totalCount());
+        assertEquals(0, empty.worldFirstCount());
+        assertEquals("", empty.topPlayerName());
+    }
+
+    private static DiscordDigestLogic.DigestEntry digest(
+            UUID playerUuid, String playerName, String itemId, boolean worldFirst, long epochMillis) {
+        return new DiscordDigestLogic.DigestEntry(
+                playerUuid, playerName, itemId, 1, 20, 0L, epochMillis, worldFirst);
+    }
 }

@@ -118,7 +118,7 @@ public final class ItemMilestoneLogClient {
      */
     private static final ConfigurationScreen.ConfigurationSectionScreen.Filter HIDDEN_CONFIG_FILTER =
             (context, key, original) -> switch (key) {
-                case "discordWebhookUrl", "discordWorldFirstWebhookUrl" -> null;
+                case "discordWebhookUrl", "discordWorldFirstWebhookUrl", "genericWebhookUrl" -> null;
                 default -> original;
             };
 
