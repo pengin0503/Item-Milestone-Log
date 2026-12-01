@@ -281,4 +281,23 @@ class DiscordWebhookUrlTest {
         assertFalse(tracker.shouldWarn(empty));
         assertTrue(tracker.shouldWarn(missingA));
     }
+
+    @Test
+    void genericWebhookUrlUsesTheSameHttpsValidator() {
+        // F-150-110: any HTTPS host is accepted (not only Discord domains), and secrets stay hidden.
+        DiscordWebhookUrl.Resolution generic = DiscordWebhookUrl.resolve(
+                "https://hooks.example.com/services/secret-token", k -> null);
+        assertTrue(generic.isResolved());
+        assertEquals("https://hooks.example.com/services/secret-token", generic.resolvedUrl());
+
+        DiscordWebhookUrl.Resolution http = DiscordWebhookUrl.resolve(
+                "http://hooks.example.com/services/secret-token", k -> null);
+        assertEquals(DiscordWebhookUrl.Status.INVALID_SCHEME, http.status());
+        assertFalse(http.warningMessage().contains("secret-token"));
+
+        DiscordWebhookUrl.Resolution viaEnv = DiscordWebhookUrl.resolve(
+                "env:GENERIC_WEBHOOK", k -> "https://hooks.example.com/services/env-token");
+        assertTrue(viaEnv.isResolved());
+        assertTrue(viaEnv.fromEnv());
+    }
 }

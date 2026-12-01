@@ -2091,7 +2091,14 @@ public final class Tracker {
                     presetEvaluation.nextAdditions(), Config.NOTIFY_PLAYER.get());
             postRecordEvents(player, key, rec, outcome, completedPresets, cause, event -> NeoForge.EVENT_BUS.post(event));
             if (postToDiscord) {
-                DiscordNotifier.notifyMilestone(pd, safePlayerName, key, rec, worldFirst, player.getUUID());
+                // F-150-109 (N124): the normal post may append one time-delta line against the
+                // matching world-first record. World-first posts themselves never render it.
+                WorldFirstRecord worldFirstRecord = data.worldFirstOrNull(key);
+                long worldFirstEpoch = worldFirstRecord != null
+                        ? worldFirstRecord.epochMillis()
+                        : MilestoneRecord.UNKNOWN_EPOCH;
+                DiscordNotifier.notifyMilestone(
+                        pd, safePlayerName, key, rec, worldFirst, player.getUUID(), worldFirstEpoch);
                 for (Presets.PresetDefinition preset : completedPresets) {
                     notifyDiscordPresetCompletion(pd, safePlayerName, preset, rec.epochMillis());
                 }

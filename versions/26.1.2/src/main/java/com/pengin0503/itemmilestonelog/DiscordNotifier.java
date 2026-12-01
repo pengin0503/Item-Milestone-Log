@@ -271,6 +271,22 @@ public final class DiscordNotifier {
             MilestoneRecord record,
             boolean worldFirst,
             @Nullable UUID playerUuid) {
+        notifyMilestone(playerData, playerName, target, record, worldFirst, playerUuid, 0L);
+    }
+
+    /**
+     * F-150-109 (N124): same as above but carries the matching world-first record's epoch so the
+     * normal post can append one time-delta line. {@code 0} means "unknown / not available" and
+     * leaves the payload unchanged.
+     */
+    public static void notifyMilestone(
+            @Nullable MilestoneData.PlayerData playerData,
+            String playerName,
+            TargetKey target,
+            MilestoneRecord record,
+            boolean worldFirst,
+            @Nullable UUID playerUuid,
+            long worldFirstEpochMillis) {
         if (!shouldPostToDiscord(playerData)) {
             return;
         }
@@ -302,7 +318,8 @@ public final class DiscordNotifier {
                 Config.discordPostFormat().withAvatarAllowed(avatarAllowed(playerData)),
                 playerUuid,
                 msg -> ItemMilestoneLog.LOGGER.warn(msg),
-                DiscordNotifier::enqueueSend);
+                DiscordNotifier::enqueueSend,
+                worldFirstEpochMillis);
     }
 
     /** F-150-107 (N126) privacy gate: an opted-out player never gets a face URL (D-150-297). */
@@ -438,6 +455,40 @@ public final class DiscordNotifier {
             @Nullable UUID playerUuid,
             Consumer<String> warnLogger,
             DestinationSender sender) {
+        return notifyMilestone(
+                allowDiscordOptOut, playerData, mainConfiguredUrl, worldFirstConfiguredUrl, envLookup,
+                notifyScope, playerName, target, itemDisplayNameResolver, record, worldFirst, zone,
+                useEmbeds, language, silentRecords, highlighted, mentionMode, format, playerUuid,
+                warnLogger, sender, 0L);
+    }
+
+    /**
+     * F-150-109 (N124): same dispatch with the matching world-first epoch appended. A non-positive
+     * value keeps the shipped payload (no delta line).
+     */
+    static boolean notifyMilestone(
+            boolean allowDiscordOptOut,
+            @Nullable MilestoneData.PlayerData playerData,
+            @Nullable String mainConfiguredUrl,
+            @Nullable String worldFirstConfiguredUrl,
+            Function<String, String> envLookup,
+            String notifyScope,
+            String playerName,
+            TargetKey target,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean silentRecords,
+            boolean highlighted,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            Consumer<String> warnLogger,
+            DestinationSender sender,
+            long worldFirstEpochMillis) {
         if (!shouldPostToDiscord(allowDiscordOptOut, playerData)) {
             return false;
         }
@@ -470,11 +521,21 @@ public final class DiscordNotifier {
                 effective, playerName, playerUuid, target, record, worldFirst, null, language, warnLogger);
         String json = buildSinglePayloadJson(
                 playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
-                suppressNotifications, highlighted, mentionMode, effective, playerUuid);
+                suppressNotifications, highlighted, mentionMode, effective, playerUuid,
+                worldFirstEpochMillis);
         if (json.isEmpty()) {
             return false;
         }
         sender.send(dest, uri, json);
+        sendGenericWebhook(
+                envLookup,
+                json,
+                buildSinglePlainTextContent(
+                        playerName, target, record, worldFirst, zone, language,
+                        highlighted, effective, playerUuid, worldFirstEpochMillis),
+                new GenericWebhookPayload.Record(
+                        playerName, target.itemId(), target.count(), worldFirst, record.epochMillis()),
+                warnLogger);
         return true;
     }
 
@@ -615,6 +676,15 @@ public final class DiscordNotifier {
             return false;
         }
         sender.send(destination.destination(), destination.deliverableUri(), json);
+        sendGenericWebhook(
+                System::getenv,
+                json,
+                buildSinglePlainTextContent(
+                        playerName, target, record, worldFirst, zone, language,
+                        !worldFirst && highlighted, effective, playerUuid),
+                new GenericWebhookPayload.Record(
+                        playerName, target.itemId(), target.count(), worldFirst, record.epochMillis()),
+                msg -> ItemMilestoneLog.LOGGER.warn(msg));
         return true;
     }
 
@@ -807,6 +877,15 @@ public final class DiscordNotifier {
             return false;
         }
         sender.send(destination.destination(), destination.deliverableUri(), json);
+        sendGenericWebhook(
+                System::getenv,
+                json,
+                buildGroupedPlainTextContent(
+                        playerName, entries, zone, language,
+                        DiscordDeliveryPolicy.shouldHighlightGrouped(anyWorldFirst(entries), highlighted),
+                        maxTargetsPerPost),
+                null,
+                msg -> ItemMilestoneLog.LOGGER.warn(msg));
         return true;
     }
 
@@ -956,6 +1035,12 @@ public final class DiscordNotifier {
             return false;
         }
         sender.accept(uri, json);
+        sendGenericWebhook(
+                envLookup,
+                json,
+                buildPresetCompletionPlainTextContent(playerName, preset, language),
+                null,
+                warnLogger);
         return true;
     }
 
@@ -1031,6 +1116,30 @@ public final class DiscordNotifier {
             String mentionMode,
             DiscordPostFormat format,
             @Nullable UUID playerUuid) {
+        return buildSinglePayloadJson(
+                playerName, target, itemDisplayName, record, worldFirst, zone, useEmbeds, language,
+                suppressNotifications, highlighted, mentionMode, format, playerUuid, 0L);
+    }
+
+    /**
+     * F-150-109 (N124): single-record payload with the matching world-first epoch. A non-positive
+     * epoch leaves the payload unchanged.
+     */
+    static String buildSinglePayloadJson(
+            String playerName,
+            TargetKey target,
+            @Nullable String itemDisplayName,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            boolean suppressNotifications,
+            boolean highlighted,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            long worldFirstEpochMillis) {
         if (target == null || record == null) {
             return "";
         }
@@ -1043,12 +1152,12 @@ public final class DiscordNotifier {
                     : target.formatDisplayId();
             return buildSingleEmbedJson(
                     playerName, displayName, record, worldFirst, zone, language, suppress, highlight,
-                    mentionMode, effective, playerUuid, target);
+                    mentionMode, effective, playerUuid, target, worldFirstEpochMillis);
         }
         return buildPlainTextJson(
                 buildSinglePlainTextContent(
                         playerName, target, record, worldFirst, zone, language, highlight,
-                        effective, playerUuid),
+                        effective, playerUuid, worldFirstEpochMillis),
                 suppress, mentionMode, threadNameFor(effective, playerName, target.itemId(),
                         target.count(), null));
     }
@@ -1086,6 +1195,26 @@ public final class DiscordNotifier {
             boolean highlighted,
             DiscordPostFormat format,
             @Nullable UUID playerUuid) {
+        return buildSinglePlainTextContent(
+                playerName, target, record, worldFirst, zone, language, highlighted, format, playerUuid, 0L);
+    }
+
+    /**
+     * F-150-109 (N124): appends one world-first time-delta line to a normal single post. The line
+     * is only rendered when no custom wording template replaced the shipped content, which keeps
+     * D-150-299's "the template can remove it" contract. World-first posts never get the line.
+     */
+    static String buildSinglePlainTextContent(
+            String playerName,
+            TargetKey target,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            String language,
+            boolean highlighted,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            long worldFirstEpochMillis) {
         String escapedName = TextEscaping.escapeDiscordMarkdown(playerName != null ? playerName : "");
         String escapedItem = TextEscaping.escapeDiscordMarkdown(target.formatDisplayId());
         String formattedTime = Playtime.formatRecord(record, zone);
@@ -1094,7 +1223,8 @@ public final class DiscordNotifier {
                 : "discord.itemmilestonelog.recorded";
         String content = ServerLang.formatForLang(language, key, escapedName, escapedItem, formattedTime);
         DiscordPostFormat effective = format != null ? format : DiscordPostFormat.DEFAULT;
-        if (effective.hasMessageTemplate()) {
+        boolean templateUsed = effective.hasMessageTemplate();
+        if (templateUsed) {
             // D-150-275: substitution happens before escape/truncation; the helper escapes.
             content = DiscordTemplateLogic.orFallback(
                     DiscordTemplateLogic.render(
@@ -1102,10 +1232,35 @@ public final class DiscordNotifier {
                             target.itemId(), target.count(), formattedTime, worldFirst),
                     content);
         }
+        String deltaLine = templateUsed
+                ? null
+                : worldFirstDeltaLine(language, record, worldFirst, worldFirstEpochMillis);
+        if (deltaLine != null) {
+            content = content + "\n" + deltaLine;
+        }
         if (highlighted) {
             content = highlightMarker(language) + content;
         }
         return TextEscaping.truncateUtf16(content, PLAIN_CONTENT_MAX_CHARS);
+    }
+
+    /**
+     * F-150-109 (N124): renders the optional trailing delta line. Returns {@code null} for
+     * world-first posts, unknown epochs and a zero difference so callers append nothing.
+     */
+    @Nullable
+    private static String worldFirstDeltaLine(
+            String language, MilestoneRecord record, boolean worldFirst, long worldFirstEpochMillis) {
+        if (worldFirst || record == null || worldFirstEpochMillis <= 0L) {
+            return null;
+        }
+        long deltaMillis = RankingStatsModel.worldFirstDeltaMillis(record.epochMillis(), worldFirstEpochMillis);
+        if (deltaMillis <= 0L) {
+            return null;
+        }
+        long ticks = Math.min(Integer.MAX_VALUE, deltaMillis / 50L);
+        return ServerLang.formatForLang(
+                language, "discord.itemmilestonelog.time_delta", Playtime.format((int) ticks));
     }
 
     private static String highlightMarker(String language) {
@@ -1164,6 +1319,30 @@ public final class DiscordNotifier {
             DiscordPostFormat format,
             @Nullable UUID playerUuid,
             @Nullable TargetKey target) {
+        return buildSingleEmbedJson(
+                playerName, itemDisplayName, record, worldFirst, zone, language, suppressNotifications,
+                highlighted, mentionMode, format, playerUuid, target, 0L);
+    }
+
+    /**
+     * F-150-109 (N124): appends one world-first time-delta line to the embed description. As with
+     * the plain-text builder, a configured description template replaces the whole wording and
+     * therefore suppresses the automatic line (D-150-299).
+     */
+    static String buildSingleEmbedJson(
+            String playerName,
+            String itemDisplayName,
+            MilestoneRecord record,
+            boolean worldFirst,
+            ZoneId zone,
+            String language,
+            boolean suppressNotifications,
+            boolean highlighted,
+            String mentionMode,
+            DiscordPostFormat format,
+            @Nullable UUID playerUuid,
+            @Nullable TargetKey target,
+            long worldFirstEpochMillis) {
         String safeName = playerName != null ? playerName : "";
         String safeItem = itemDisplayName != null ? itemDisplayName : "";
         String escapedName = TextEscaping.escapeDiscordMarkdown(safeName);
@@ -1177,7 +1356,8 @@ public final class DiscordNotifier {
         String description = TextEscaping.truncateUtf16(
                 ServerLang.formatForLang(language, descKey, escapedName, escapedItem),
                 EMBED_DESCRIPTION_MAX_CHARS);
-        if (effective.hasEmbedDescriptionTemplate() && target != null) {
+        boolean templateUsed = effective.hasEmbedDescriptionTemplate() && target != null;
+        if (templateUsed) {
             // D-150-275: substitution before escape/truncation (the helper escapes).
             description = TextEscaping.truncateUtf16(
                     DiscordTemplateLogic.orFallback(
@@ -1187,6 +1367,13 @@ public final class DiscordNotifier {
                                     Playtime.formatRecord(record, zone), worldFirst),
                             description),
                     EMBED_DESCRIPTION_MAX_CHARS);
+        }
+        String deltaLine = templateUsed
+                ? null
+                : worldFirstDeltaLine(language, record, worldFirst, worldFirstEpochMillis);
+        if (deltaLine != null) {
+            description = TextEscaping.truncateUtf16(
+                    description + "\n" + deltaLine, EMBED_DESCRIPTION_MAX_CHARS);
         }
         int color = worldFirst ? COLOR_WORLD_FIRST
                 : (highlighted ? COLOR_HIGHLIGHTED : COLOR_NORMAL);
@@ -2013,14 +2200,27 @@ public final class DiscordNotifier {
             data.setLastDigestEpochMillis(nowMillis);
             return new ManualDigestResult(0, false, true);
         }
+        @Nullable DiscordDigestLogic.WeeklyHighlight highlight = Config.discordDigestWeeklyHighlight()
+                ? DiscordDigestLogic.weeklyHighlight(entries, nowMillis, uuid -> {
+                    MilestoneData.PlayerData pd = data.playerOrNull(uuid);
+                    return pd == null || !pd.hideFromLookup;
+                })
+                : null;
         String json = buildDigestPayloadJson(
                 entries, clampedDays, zone, nowMillis, useEmbeds, language, itemDisplayNameResolver,
-                Config.discordMentionMode());
+                Config.discordMentionMode(), highlight);
         if (json.isEmpty()) {
             data.setLastDigestEpochMillis(nowMillis);
             return new ManualDigestResult(entries.size(), false, true);
         }
         sender.accept(uri, json);
+        sendGenericWebhook(
+                envLookup,
+                json,
+                buildDigestPlainTextContent(
+                        entries, clampedDays, zone, useEmbeds, language, itemDisplayNameResolver, highlight),
+                null,
+                warnLogger);
         data.setLastDigestEpochMillis(nowMillis);
         return new ManualDigestResult(entries.size(), true, true);
     }
@@ -2094,6 +2294,25 @@ public final class DiscordNotifier {
             String language,
             @Nullable Function<TargetKey, String> itemDisplayNameResolver,
             String mentionMode) {
+        return buildDigestPayloadJson(
+                entries, intervalDays, zone, nowMillis, useEmbeds, language, itemDisplayNameResolver,
+                mentionMode, null);
+    }
+
+    /**
+     * F-150-112 (N76): digest payload with the optional weekly-highlight line prepended. The
+     * existing rows, title, timestamp and colour are built exactly as before.
+     */
+    static String buildDigestPayloadJson(
+            List<DiscordDigestLogic.DigestEntry> entries,
+            int intervalDays,
+            ZoneId zone,
+            long nowMillis,
+            boolean useEmbeds,
+            String language,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            String mentionMode,
+            @Nullable DiscordDigestLogic.WeeklyHighlight highlight) {
         if (entries == null || entries.isEmpty()) {
             return "";
         }
@@ -2101,7 +2320,65 @@ public final class DiscordNotifier {
         Function<TargetKey, String> resolver = itemDisplayNameResolver != null
                 ? itemDisplayNameResolver
                 : TargetKey::formatDisplayId;
+        DigestRendering rendering = renderDigest(entries, clampedDays, zone, useEmbeds, language, resolver);
+        String highlightLine = digestHighlightLine(language, highlight);
 
+        if (useEmbeds) {
+            String description = DiscordDigestLogic.assembleEmbedDescription(
+                    rendering.lines(), moreFormatter(language));
+            if (highlightLine != null) {
+                description = highlightLine + "\n" + description;
+            }
+            JsonObject embed = new JsonObject();
+            embed.addProperty("title", TextEscaping.truncateUtf16(rendering.title(), EMBED_TITLE_MAX_CHARS));
+            embed.addProperty("description", TextEscaping.truncateUtf16(description, EMBED_DESCRIPTION_MAX_CHARS));
+            embed.addProperty("color", rendering.anyWorldFirst() ? COLOR_WORLD_FIRST : COLOR_NORMAL);
+            if (nowMillis > 0L) {
+                embed.addProperty("timestamp", Instant.ofEpochMilli(nowMillis).toString());
+            }
+            return buildEmbedsJson(embed, false, mentionMode);
+        }
+        String content = buildDigestPlainTextContent(
+                entries, clampedDays, zone, useEmbeds, language, itemDisplayNameResolver, highlight);
+        return buildPlainTextJson(content, false, mentionMode);
+    }
+
+    /**
+     * F-150-110 / F-150-112: plain-text digest wording used both for the Discord plain payload and
+     * for the generic webhook's Slack schema. The optional highlight line is prepended unchanged.
+     */
+    static String buildDigestPlainTextContent(
+            List<DiscordDigestLogic.DigestEntry> entries,
+            int clampedDays,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            @Nullable Function<TargetKey, String> itemDisplayNameResolver,
+            @Nullable DiscordDigestLogic.WeeklyHighlight highlight) {
+        if (entries == null || entries.isEmpty()) {
+            return "";
+        }
+        Function<TargetKey, String> resolver = itemDisplayNameResolver != null
+                ? itemDisplayNameResolver
+                : TargetKey::formatDisplayId;
+        DigestRendering rendering = renderDigest(
+                entries, DiscordDigestLogic.clampIntervalDays(clampedDays), zone, useEmbeds, language, resolver);
+        String content = DiscordDigestLogic.assemblePlainText(
+                rendering.title(), rendering.lines(), moreFormatter(language));
+        String highlightLine = digestHighlightLine(language, highlight);
+        return highlightLine != null ? highlightLine + "\n" + content : content;
+    }
+
+    private record DigestRendering(List<String> lines, String title, boolean anyWorldFirst) {
+    }
+
+    private static DigestRendering renderDigest(
+            List<DiscordDigestLogic.DigestEntry> entries,
+            int clampedDays,
+            ZoneId zone,
+            boolean useEmbeds,
+            String language,
+            Function<TargetKey, String> resolver) {
         boolean anyWorldFirst = false;
         List<String> lines = new ArrayList<>(entries.size());
         for (DiscordDigestLogic.DigestEntry entry : entries) {
@@ -2124,24 +2401,22 @@ public final class DiscordNotifier {
                     language, "discord.itemmilestonelog.digest.line", escapedName, escapedItem, formattedPlaytime);
             lines.add(entry.worldFirst() ? DiscordDigestLogic.WORLD_FIRST_PREFIX + formatted : formatted);
         }
-
         String title = ServerLang.formatForLang(language, "discord.itemmilestonelog.digest.title", clampedDays);
-        IntFunction<String> moreFormatter = remaining ->
-                ServerLang.formatForLang(language, "discord.itemmilestonelog.digest.more", remaining);
+        return new DigestRendering(List.copyOf(lines), title, anyWorldFirst);
+    }
 
-        if (useEmbeds) {
-            String description = DiscordDigestLogic.assembleEmbedDescription(lines, moreFormatter);
-            JsonObject embed = new JsonObject();
-            embed.addProperty("title", TextEscaping.truncateUtf16(title, EMBED_TITLE_MAX_CHARS));
-            embed.addProperty("description", TextEscaping.truncateUtf16(description, EMBED_DESCRIPTION_MAX_CHARS));
-            embed.addProperty("color", anyWorldFirst ? COLOR_WORLD_FIRST : COLOR_NORMAL);
-            if (nowMillis > 0L) {
-                embed.addProperty("timestamp", Instant.ofEpochMilli(nowMillis).toString());
-            }
-            return buildEmbedsJson(embed, false, mentionMode);
+    private static IntFunction<String> moreFormatter(String language) {
+        return remaining -> ServerLang.formatForLang(language, "discord.itemmilestonelog.digest.more", remaining);
+    }
+
+    @Nullable
+    private static String digestHighlightLine(
+            String language, @Nullable DiscordDigestLogic.WeeklyHighlight highlight) {
+        if (highlight == null) {
+            return null;
         }
-        String content = DiscordDigestLogic.assemblePlainText(title, lines, moreFormatter);
-        return buildPlainTextJson(content, false, mentionMode);
+        String template = ServerLang.formatForLang(language, "discord.itemmilestonelog.digest.highlight");
+        return DiscordDigestLogic.formatHighlight(template, highlight);
     }
 
     /**
@@ -2500,11 +2775,59 @@ public final class DiscordNotifier {
         return new DestinationResolution(destination, true, resolution.uri());
     }
 
+    /**
+     * F-150-110 (N74): mirrors an already-delivered Discord post to the optional generic webhook.
+     * The URL is resolved and validated with the shared {@link DiscordWebhookUrl} rules, treated as
+     * a secret, and enqueued on the existing single executor via the {@code MAIN} state. When
+     * {@code genericWebhookUrl} is empty this method returns before doing any work.
+     */
+    private static void sendGenericWebhook(
+            @Nullable Function<String, String> envLookup,
+            String discordJson,
+            String plainText,
+            @Nullable GenericWebhookPayload.Record record,
+            @Nullable Consumer<String> warnLogger) {
+        String configuredUrl = Config.genericWebhookUrl();
+        if (configuredUrl == null || configuredUrl.isBlank()) {
+            return;
+        }
+        Function<String, String> lookup = envLookup != null ? envLookup : System::getenv;
+        DiscordWebhookUrl.Resolution resolution = DiscordWebhookUrl.resolve(configuredUrl, lookup);
+        if (resolution.isEnvResolutionError()) {
+            if (MAIN_STATE.envWarnings.shouldWarn(resolution) && warnLogger != null) {
+                warnLogger.accept(resolution.warningMessage());
+            }
+            return;
+        }
+        if (!resolution.isResolved()) {
+            String warning = resolution.warningMessage();
+            if (warning != null && warnLogger != null) {
+                warnLogger.accept(warning);
+            }
+            return;
+        }
+        String json = GenericWebhookPayload.buildPayload(
+                Config.genericWebhookSchema(), discordJson, plainText, record);
+        if (json.isEmpty()) {
+            return;
+        }
+        enqueueSend(DiscordRouting.Destination.MAIN, resolution.uri(), json, true);
+    }
+
     private static void enqueueSend(DiscordRouting.Destination destination, URI uri, String json) {
+        enqueueSend(destination, uri, json, false);
+    }
+
+    /**
+     * F-150-110 (N74): the generic webhook reuses the same single executor and the {@code MAIN}
+     * destination state, swapping only the URI and the generic-payload flag.
+     */
+    private static void enqueueSend(
+            DiscordRouting.Destination destination, URI uri, String json, boolean generic) {
         synchronized (DiscordNotifier.class) {
             ExecutorService exec = ensureExecutor();
             HttpClient client = ensureClient();
-            submitPost(exec, () -> send(client, destination, uri, json));
+            submitPost(exec, () -> send(client, destination, uri, json, generic));
         }
     }
 
@@ -2605,13 +2928,19 @@ public final class DiscordNotifier {
     }
 
     private static void send(HttpClient client, DiscordRouting.Destination destination, URI uri, String json) {
+        send(client, destination, uri, json, false);
+    }
+
+    private static void send(
+            HttpClient client, DiscordRouting.Destination destination, URI uri, String json, boolean generic) {
         sendWithTransport(
                 destination,
                 uri,
                 json,
                 (targetUri, payload) -> executePost(client, targetUri, payload),
                 Thread::sleep,
-                msg -> ItemMilestoneLog.LOGGER.warn(msg));
+                msg -> ItemMilestoneLog.LOGGER.warn(msg),
+                generic);
     }
 
     private static HttpPostResult executePost(HttpClient client, URI uri, String json) throws Exception {
@@ -2641,7 +2970,18 @@ public final class DiscordNotifier {
             HttpPostTransport transport,
             RetrySleeper sleeper,
             Consumer<String> warnLogger) {
-        executeSend(destination, uri, json, false, transport, sleeper, warnLogger);
+        sendWithTransport(destination, uri, json, transport, sleeper, warnLogger, false);
+    }
+
+    static void sendWithTransport(
+            DiscordRouting.Destination destination,
+            URI uri,
+            String json,
+            HttpPostTransport transport,
+            RetrySleeper sleeper,
+            Consumer<String> warnLogger,
+            boolean generic) {
+        executeSend(destination, uri, json, false, transport, sleeper, warnLogger, generic);
     }
 
     @Nullable
@@ -2674,15 +3014,29 @@ public final class DiscordNotifier {
             HttpPostTransport transport,
             RetrySleeper sleeper,
             Consumer<String> warnLogger) {
+        return executeSend(destination, uri, json, isTest, transport, sleeper, warnLogger, false);
+    }
+
+    @Nullable
+    private static DiscordTestResult executeSend(
+            DiscordRouting.Destination destination,
+            URI uri,
+            String json,
+            boolean isTest,
+            HttpPostTransport transport,
+            RetrySleeper sleeper,
+            Consumer<String> warnLogger,
+            boolean generic) {
         DestinationState state = stateFor(destination);
         String urlKey = uri.toString();
-        if (!isTest && state.deadWebhooks.isDead(urlKey)) {
+        if (!isTest && !generic && state.deadWebhooks.isDead(urlKey)) {
             return null;
         }
         try {
             HttpPostResult first = transport.post(uri, json);
             if (first.statusCode() != 429) {
-                return handleTerminalStatus(state, urlKey, first.statusCode(), false, isTest, warnLogger);
+                return handleTerminalStatus(
+                        state, urlKey, first.statusCode(), false, isTest, warnLogger, generic);
             }
             OptionalLong retryDelayMs = DiscordDeliveryPolicy.parseRetryAfterMillis(first.retryAfterHeader());
             if (retryDelayMs.isEmpty()) {
@@ -2695,11 +3049,12 @@ public final class DiscordNotifier {
             } else if (Thread.currentThread().isInterrupted()) {
                 return null;
             }
-            if (!isTest && state.deadWebhooks.isDead(urlKey)) {
+            if (!isTest && !generic && state.deadWebhooks.isDead(urlKey)) {
                 return null;
             }
             HttpPostResult retry = transport.post(uri, json);
-            return handleTerminalStatus(state, urlKey, retry.statusCode(), true, isTest, warnLogger);
+            return handleTerminalStatus(
+                    state, urlKey, retry.statusCode(), true, isTest, warnLogger, generic);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
@@ -2719,6 +3074,26 @@ public final class DiscordNotifier {
             boolean wasRetry,
             boolean isTest,
             Consumer<String> warnLogger) {
+        return handleTerminalStatus(state, urlKey, status, wasRetry, isTest, warnLogger, false);
+    }
+
+    @Nullable
+    private static DiscordTestResult handleTerminalStatus(
+            DestinationState state,
+            String urlKey,
+            int status,
+            boolean wasRetry,
+            boolean isTest,
+            Consumer<String> warnLogger,
+            boolean generic) {
+        if (generic) {
+            // F-150-110: the generic webhook shares the executor and MAIN state but never marks a
+            // Discord dead webhook; a 429 is already retried once by executeSend.
+            if (!DiscordDeliveryPolicy.isSuccessStatus(status)) {
+                warnLogger.accept(genericWebhookFailureMessage(status));
+            }
+            return null;
+        }
         if (DiscordDeliveryPolicy.isSuccessStatus(status)) {
             if (isTest) {
                 state.deadWebhooks.reset();
@@ -2742,6 +3117,16 @@ public final class DiscordNotifier {
         }
         warnLogger.accept("[ItemMilestoneLog] Discord webhook returned HTTP " + status);
         return isTest ? DiscordTestResult.classifyHttpStatus(status) : null;
+    }
+
+    /** F-150-110 (N74): localized generic-webhook failure log line; never includes the URL. */
+    private static String genericWebhookFailureMessage(int status) {
+        try {
+            return ServerLang.formatForLang(
+                    Config.DISCORD_LANGUAGE.get(), "message.itemmilestonelog.generic_webhook_failed", status);
+        } catch (IllegalStateException notLoaded) {
+            return "[ItemMilestoneLog] Generic webhook returned HTTP " + status;
+        }
     }
 
     private static synchronized ExecutorService ensureExecutor() {

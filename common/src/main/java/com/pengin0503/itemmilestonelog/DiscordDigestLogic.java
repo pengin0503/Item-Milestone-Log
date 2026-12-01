@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntFunction;
+import java.util.function.Predicate;
 
 /**
  * Pure-Java logic for F9 periodic Discord digest notifications, shared across all Minecraft
@@ -86,6 +87,97 @@ public final class DiscordDigestLogic {
             long epochMillis,
             boolean worldFirst
     ) {
+    }
+
+    /** F-150-112 (N76): fixed 7-day window used by the optional digest weekly highlight. */
+    public static final int WEEKLY_HIGHLIGHT_DAYS = 7;
+    /** F-150-112 (N76): fixed 7-day window in epoch milliseconds. */
+    public static final long WEEKLY_HIGHLIGHT_MILLIS = WEEKLY_HIGHLIGHT_DAYS * MILLIS_PER_DAY;
+    /** F-150-112 (N76): English fallback for {@code discord.itemmilestonelog.digest.highlight}. */
+    public static final String DEFAULT_HIGHLIGHT_TEMPLATE =
+            "Weekly highlight: %s world-first(s), top player %s, %s milestone(s) total";
+
+    /**
+     * F-150-112 (N76): the three summary values shown at the top of a digest when
+     * {@code discordDigestWeeklyHighlight} is enabled. {@code topPlayerName} is empty when the
+     * most frequent player is hidden from lookup or the window has no visible entries.
+     */
+    public record WeeklyHighlight(int worldFirstCount, String topPlayerName, int totalCount) {
+        public WeeklyHighlight {
+            topPlayerName = topPlayerName != null ? topPlayerName : "";
+        }
+    }
+
+    /**
+     * F-150-112 (N76): counts only the existing {@link DigestEntry} list, restricted to the fixed
+     * 7-day window ending at {@code nowMillis}. No new scan or API is used. A player whose UUID is
+     * rejected by {@code nameVisible} (the {@code hideFromLookup} gate) still contributes to the
+     * totals but never becomes {@code topPlayerName}. Ties are broken deterministically by
+     * case-insensitive name, then name, then UUID.
+     */
+    public static WeeklyHighlight weeklyHighlight(
+            List<DigestEntry> entries,
+            long nowMillis,
+            Predicate<UUID> nameVisible) {
+        if (entries == null || entries.isEmpty() || nowMillis <= 0L) {
+            return new WeeklyHighlight(0, "", 0);
+        }
+        long cutoff = nowMillis - WEEKLY_HIGHLIGHT_MILLIS;
+        int worldFirstCount = 0;
+        int totalCount = 0;
+        Map<UUID, Integer> counts = new HashMap<>();
+        Map<UUID, String> names = new HashMap<>();
+        for (DigestEntry entry : entries) {
+            if (entry == null) {
+                continue;
+            }
+            long epoch = entry.epochMillis();
+            if (epoch <= 0L || epoch > nowMillis || epoch < cutoff) {
+                continue;
+            }
+            totalCount++;
+            if (entry.worldFirst()) {
+                worldFirstCount++;
+            }
+            if (entry.playerUuid() == null) {
+                continue;
+            }
+            if (nameVisible != null && !nameVisible.test(entry.playerUuid())) {
+                continue;
+            }
+            counts.merge(entry.playerUuid(), 1, Integer::sum);
+            String name = entry.playerName() != null ? entry.playerName() : "";
+            names.merge(entry.playerUuid(), name, (existing, candidate) ->
+                    existing == null || existing.isEmpty() ? candidate : existing);
+        }
+        UUID top = null;
+        int topCount = -1;
+        for (Map.Entry<UUID, Integer> count : counts.entrySet()) {
+            int c = count.getValue();
+            if (c > topCount || (c == topCount && compareHighlightNames(
+                    names.get(count.getKey()), count.getKey(), names.get(top), top) < 0)) {
+                top = count.getKey();
+                topCount = c;
+            }
+        }
+        String topPlayerName = top != null && names.get(top) != null ? names.get(top) : "";
+        return new WeeklyHighlight(worldFirstCount, topPlayerName, totalCount);
+    }
+
+    private static int compareHighlightNames(String left, UUID leftUuid, String right, UUID rightUuid) {
+        int c = String.CASE_INSENSITIVE_ORDER.compare(
+                left != null ? left : "", right != null ? right : "");
+        if (c != 0) {
+            return c;
+        }
+        c = (left != null ? left : "").compareTo(right != null ? right : "");
+        if (c != 0) {
+            return c;
+        }
+        if (leftUuid == null || rightUuid == null) {
+            return leftUuid == null ? (rightUuid == null ? 0 : 1) : -1;
+        }
+        return leftUuid.compareTo(rightUuid);
     }
 
     /** Simple server-thread tick counter for thinning periodic digest checks. */
@@ -405,6 +497,18 @@ public final class DiscordDigestLogic {
         String safePlaytime = formattedPlaytime != null ? formattedPlaytime : "";
         String body = formatSafe(lineTemplate, DEFAULT_LINE_TEMPLATE, escapedName, escapedItem, safePlaytime);
         return worldFirst ? WORLD_FIRST_PREFIX + body : body;
+    }
+
+    /**
+     * F-150-112 (N76): renders the weekly-highlight line with the same escape and
+     * {@code formatSafe} fallback used by digest lines. The configured language supplies the
+     * template; a malformed template falls back to {@link #DEFAULT_HIGHLIGHT_TEMPLATE}.
+     */
+    public static String formatHighlight(String template, WeeklyHighlight highlight) {
+        WeeklyHighlight effective = highlight != null ? highlight : new WeeklyHighlight(0, "", 0);
+        String escapedName = TextEscaping.escapeDiscordMarkdown(effective.topPlayerName());
+        return formatSafe(template, DEFAULT_HIGHLIGHT_TEMPLATE,
+                effective.worldFirstCount(), escapedName, effective.totalCount());
     }
 
     /**
