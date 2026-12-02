@@ -248,6 +248,47 @@ class MilestoneCommandRenderTest {
         }
     }
 
+    @Test
+    void discordRetryListShowsOnlyCountDestinationAndRemainingAttempts() {
+        long now = 1_700_000_000_000L;
+        String secret = "https://discord.com/api/webhooks/999/secret-token";
+        List<DiscordRetryQueue.Entry> entries = List.of(
+                new DiscordRetryQueue.Entry("MAIN",
+                        "{\"content\":\"Alice obtained minecraft:diamond " + secret + "\"}",
+                        2, now, now - 1_000L,
+                        "77777777-7777-7777-7777-777777777777", false),
+                new DiscordRetryQueue.Entry("WORLD_FIRST",
+                        "{\"content\":\"Bob secret\"}", 4, now, now - 2_000L, null, true));
+        FakeRenderSource source = new FakeRenderSource();
+        int lines = MilestoneCommands.sendDiscordRetryList(source, entries);
+        assertEquals(3, lines, "header + one row per entry");
+        assertEquals(lines, source.messages.size());
+        StringBuilder all = new StringBuilder();
+        for (Component message : source.messages) {
+            all.append(message.getString()).append('\n');
+        }
+        String rendered = all.toString();
+        assertTrue(rendered.contains("MAIN"), rendered);
+        assertTrue(rendered.contains("WORLD_FIRST"), rendered);
+        assertTrue(rendered.contains("3"), "remaining attempts for attempts=2: " + rendered);
+        assertTrue(rendered.contains("1"), "remaining attempts for attempts=4: " + rendered);
+        assertFalse(rendered.contains("https://"), "no URL in discordretry list: " + rendered);
+        assertFalse(rendered.contains("secret-token"), "no webhook token: " + rendered);
+        assertFalse(rendered.contains("minecraft:diamond"), "no payload item name: " + rendered);
+        assertFalse(rendered.contains("Alice"), "no payload player text: " + rendered);
+    }
+
+    @Test
+    void discordRetryListRendersEmptyQueueWording() {
+        FakeRenderSource source = new FakeRenderSource();
+        int lines = MilestoneCommands.sendDiscordRetryList(source, List.of());
+        assertEquals(1, lines);
+        assertEquals(1, source.messages.size());
+        assertEquals(ServerLang.trForLang("en_us",
+                "message.itemmilestonelog.discordretry_empty").getString(),
+                source.messages.get(0).getString());
+    }
+
     private static final TagIndex EMPTY_TAGS = TagIndex.of(Map.of());
 
     private static int countText(FakeRenderSource source, String text) {

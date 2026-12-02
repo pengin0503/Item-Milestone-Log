@@ -34,7 +34,9 @@ public final class MilestoneIoLogic {
         IMPORT_ALL("importall"),
         FINAL_BACKUP("final backup"),
         /** step 7 PR-1 (F-150-88): server-side export writers, including automatic snapshots. */
-        EXPORT("export");
+        EXPORT("export"),
+        /** step 7 PR-8 (F-150-111): persisting the failed-send retry queue, never from the send thread. */
+        DISCORD_RETRY("discord-retry");
 
         private final String label;
 

@@ -107,6 +107,34 @@ class LangFilesTest {
     }
 
     @Test
+    void discordRetryKeysExistInBothLanguagesWithMatchingSlots() throws Exception {
+        Map<String, String> en = read("en_us");
+        Map<String, String> ja = read("ja_jp");
+        for (String key : List.of(
+                "message.itemmilestonelog.help.discordretry",
+                "message.itemmilestonelog.discordretry_list_header",
+                "message.itemmilestonelog.discordretry_list_row",
+                "message.itemmilestonelog.discordretry_purged",
+                "message.itemmilestonelog.discordretry_resend_queued",
+                "message.itemmilestonelog.discordretry_empty")) {
+            assertNotNull(en.get(key), "Missing en_us key: " + key);
+            assertFalse(en.get(key).isBlank(), "Blank en_us key: " + key);
+            assertNotNull(ja.get(key), "Missing ja_jp key: " + key);
+            assertFalse(ja.get(key).isBlank(), "Blank ja_jp key: " + key);
+            assertEquals(slotCount(en.get(key)), slotCount(ja.get(key)),
+                    "Mismatched %s slots for " + key);
+        }
+    }
+
+    private static int slotCount(String value) {
+        int count = 0;
+        for (int at = value.indexOf("%s"); at >= 0; at = value.indexOf("%s", at + 2)) {
+            count++;
+        }
+        return count;
+    }
+
+    @Test
     void filterFeatureKeysExistInBothLanguages() throws Exception {
         Map<String, String> en = read("en_us");
         Map<String, String> ja = read("ja_jp");

@@ -6,13 +6,16 @@ import com.pengin0503.itemmilestonelog.api.MilestoneRecord;
 import com.pengin0503.itemmilestonelog.api.TargetKey;
 import com.pengin0503.itemmilestonelog.api.WorldFirstRecord;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
 
 import javax.annotation.Nullable;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -94,6 +97,17 @@ public final class DiscordNotifier {
     }
 
     /**
+     * step 7 PR-8 (F-150-111): identifies the player/record behind a payload so a resend can
+     * re-evaluate opt-out and scope, and carries the persisted entry when the task is itself a
+     * resend (so its outcome updates the queue instead of enqueueing a duplicate).
+     */
+    private record RetryContext(
+            @Nullable UUID playerUuid,
+            boolean worldFirst,
+            @Nullable DiscordRetryQueue.Entry entry) {
+    }
+
+    /**
      * Per-destination delivery state (F46): each configured webhook destination keeps its own
      * F35 dead-webhook tracker and F39 env-warning deduplication state while sharing the single
      * sender thread, HTTP client, and payload builders.
@@ -149,6 +163,10 @@ public final class DiscordNotifier {
     /** Volatile so completion callbacks can check liveness without contending with shutdown(). */
     private static volatile ExecutorService executor;
     private static HttpClient httpClient;
+    /** step 7 PR-8 (F-150-111): per-session persisted retry queue; null before server start. */
+    @Nullable
+    private static volatile DiscordRetryQueue retryQueue;
+    private static boolean retryLoadSubmitted;
 
     private DiscordNotifier() {
     }
@@ -318,7 +336,7 @@ public final class DiscordNotifier {
                 Config.discordPostFormat().withAvatarAllowed(avatarAllowed(playerData)),
                 playerUuid,
                 msg -> ItemMilestoneLog.LOGGER.warn(msg),
-                DiscordNotifier::enqueueSend,
+                (dest, uri, json) -> enqueueSend(dest, uri, json, playerUuid, worldFirst),
                 worldFirstEpochMillis);
     }
 
@@ -588,7 +606,7 @@ public final class DiscordNotifier {
                 destination,
                 Config.discordPostFormat().withAvatarAllowed(avatarAllowed(playerData)),
                 playerUuid,
-                DiscordNotifier::enqueueSend);
+                (dest, uri, json) -> enqueueSend(dest, uri, json, playerUuid, worldFirst));
     }
 
     /**
@@ -764,7 +782,7 @@ public final class DiscordNotifier {
                 destination,
                 Config.discordPostFormat().withAvatarAllowed(avatarAllowed(playerData)),
                 playerUuid,
-                DiscordNotifier::enqueueSend);
+                (dest, uri, json) -> enqueueSend(dest, uri, json, playerUuid, anyWorldFirst));
     }
 
     private static List<MilestoneEntry> excludeEntries(List<MilestoneEntry> entries, List<String> excludeTargets) {
@@ -2815,7 +2833,22 @@ public final class DiscordNotifier {
     }
 
     private static void enqueueSend(DiscordRouting.Destination destination, URI uri, String json) {
-        enqueueSend(destination, uri, json, false);
+        // Digest/preset payloads carry no player identity, but a failed send is still persisted;
+        // they are never affected by the opt-out or scope gates on resend.
+        enqueueSend(destination, uri, json, false, new RetryContext(null, false, null));
+    }
+
+    /** step 7 PR-8 (F-150-111): record sends carry the retry context for a later opt-out/scope recheck. */
+    private static void enqueueSend(
+            DiscordRouting.Destination destination, URI uri, String json,
+            @Nullable UUID playerUuid, boolean worldFirst) {
+        enqueueSend(destination, uri, json, false, new RetryContext(playerUuid, worldFirst, null));
+    }
+
+    /** F-150-110 (N74): the generic webhook uses the {@code false} flag and no retry context. */
+    private static void enqueueSend(
+            DiscordRouting.Destination destination, URI uri, String json, boolean generic) {
+        enqueueSend(destination, uri, json, generic, null);
     }
 
     /**
@@ -2823,11 +2856,12 @@ public final class DiscordNotifier {
      * destination state, swapping only the URI and the generic-payload flag.
      */
     private static void enqueueSend(
-            DiscordRouting.Destination destination, URI uri, String json, boolean generic) {
+            DiscordRouting.Destination destination, URI uri, String json, boolean generic,
+            @Nullable RetryContext retryContext) {
         synchronized (DiscordNotifier.class) {
             ExecutorService exec = ensureExecutor();
             HttpClient client = ensureClient();
-            submitPost(exec, () -> send(client, destination, uri, json, generic));
+            submitPost(exec, () -> send(client, destination, uri, json, generic, retryContext));
         }
     }
 
@@ -2928,11 +2962,17 @@ public final class DiscordNotifier {
     }
 
     private static void send(HttpClient client, DiscordRouting.Destination destination, URI uri, String json) {
-        send(client, destination, uri, json, false);
+        send(client, destination, uri, json, false, null);
     }
 
     private static void send(
             HttpClient client, DiscordRouting.Destination destination, URI uri, String json, boolean generic) {
+        send(client, destination, uri, json, generic, null);
+    }
+
+    private static void send(
+            HttpClient client, DiscordRouting.Destination destination, URI uri, String json,
+            boolean generic, @Nullable RetryContext retryContext) {
         sendWithTransport(
                 destination,
                 uri,
@@ -2940,7 +2980,8 @@ public final class DiscordNotifier {
                 (targetUri, payload) -> executePost(client, targetUri, payload),
                 Thread::sleep,
                 msg -> ItemMilestoneLog.LOGGER.warn(msg),
-                generic);
+                generic,
+                retryContext);
     }
 
     private static HttpPostResult executePost(HttpClient client, URI uri, String json) throws Exception {
@@ -2981,7 +3022,19 @@ public final class DiscordNotifier {
             RetrySleeper sleeper,
             Consumer<String> warnLogger,
             boolean generic) {
-        executeSend(destination, uri, json, false, transport, sleeper, warnLogger, generic);
+        executeSend(destination, uri, json, false, transport, sleeper, warnLogger, generic, null);
+    }
+
+    static void sendWithTransport(
+            DiscordRouting.Destination destination,
+            URI uri,
+            String json,
+            HttpPostTransport transport,
+            RetrySleeper sleeper,
+            Consumer<String> warnLogger,
+            boolean generic,
+            @Nullable RetryContext retryContext) {
+        executeSend(destination, uri, json, false, transport, sleeper, warnLogger, generic, retryContext);
     }
 
     @Nullable
@@ -3002,7 +3055,7 @@ public final class DiscordNotifier {
             HttpPostTransport transport,
             RetrySleeper sleeper,
             Consumer<String> warnLogger) {
-        return executeSend(destination, uri, json, true, transport, sleeper, warnLogger);
+        return executeSend(destination, uri, json, true, transport, sleeper, warnLogger, false, null);
     }
 
     @Nullable
@@ -3014,7 +3067,7 @@ public final class DiscordNotifier {
             HttpPostTransport transport,
             RetrySleeper sleeper,
             Consumer<String> warnLogger) {
-        return executeSend(destination, uri, json, isTest, transport, sleeper, warnLogger, false);
+        return executeSend(destination, uri, json, isTest, transport, sleeper, warnLogger, false, null);
     }
 
     @Nullable
@@ -3026,44 +3079,108 @@ public final class DiscordNotifier {
             HttpPostTransport transport,
             RetrySleeper sleeper,
             Consumer<String> warnLogger,
-            boolean generic) {
+            boolean generic,
+            @Nullable RetryContext retryContext) {
         DestinationState state = stateFor(destination);
         String urlKey = uri.toString();
-        if (!isTest && !generic && state.deadWebhooks.isDead(urlKey)) {
+        boolean retrySend = retryContext != null && retryContext.entry() != null;
+        if (!isTest && !generic && !retrySend && state.deadWebhooks.isDead(urlKey)) {
             return null;
         }
         try {
             HttpPostResult first = transport.post(uri, json);
-            if (first.statusCode() != 429) {
-                return handleTerminalStatus(
-                        state, urlKey, first.statusCode(), false, isTest, warnLogger, generic);
+            HttpPostResult terminal = first;
+            boolean wasRetry = false;
+            if (first.statusCode() == 429) {
+                OptionalLong retryDelayMs = DiscordDeliveryPolicy.parseRetryAfterMillis(first.retryAfterHeader());
+                if (retryDelayMs.isEmpty()) {
+                    warnLogger.accept("[ItemMilestoneLog] Discord webhook rate limited (HTTP 429); dropping message");
+                    finishRetryOutcome(destination, json, retryContext, false);
+                    return isTest ? DiscordTestResult.classifyHttpStatus(429) : null;
+                }
+                long delayMs = retryDelayMs.getAsLong();
+                if (delayMs > 0L) {
+                    sleeper.sleep(delayMs);
+                } else if (Thread.currentThread().isInterrupted()) {
+                    releaseRetryInFlight(retryContext);
+                    return null;
+                }
+                if (!isTest && !generic && state.deadWebhooks.isDead(urlKey)) {
+                    releaseRetryInFlight(retryContext);
+                    return null;
+                }
+                terminal = transport.post(uri, json);
+                wasRetry = true;
             }
-            OptionalLong retryDelayMs = DiscordDeliveryPolicy.parseRetryAfterMillis(first.retryAfterHeader());
-            if (retryDelayMs.isEmpty()) {
-                warnLogger.accept("[ItemMilestoneLog] Discord webhook rate limited (HTTP 429); dropping message");
-                return isTest ? DiscordTestResult.classifyHttpStatus(429) : null;
+            DiscordTestResult result = handleTerminalStatus(
+                    state, urlKey, terminal.statusCode(), wasRetry, isTest, warnLogger, generic);
+            boolean success = DiscordDeliveryPolicy.isSuccessStatus(terminal.statusCode());
+            if (!success && !generic && !isTest
+                    && DiscordDeliveryPolicy.isDeadWebhookStatus(terminal.statusCode())
+                    && retryContext != null && retryContext.entry() != null) {
+                // A resend hit a dead webhook: postpone without counting another attempt.
+                DiscordRetryQueue queue = retryQueue;
+                if (queue != null) {
+                    queue.postpone(retryContext.entry(),
+                            System.currentTimeMillis()
+                                    + DiscordRetryQueue.backoffMillis(DiscordRetryQueue.BACKOFF_MILLIS.length));
+                    persistRetryQueue();
+                }
+            } else {
+                finishRetryOutcome(destination, json, retryContext, success);
             }
-            long delayMs = retryDelayMs.getAsLong();
-            if (delayMs > 0L) {
-                sleeper.sleep(delayMs);
-            } else if (Thread.currentThread().isInterrupted()) {
-                return null;
-            }
-            if (!isTest && !generic && state.deadWebhooks.isDead(urlKey)) {
-                return null;
-            }
-            HttpPostResult retry = transport.post(uri, json);
-            return handleTerminalStatus(
-                    state, urlKey, retry.statusCode(), true, isTest, warnLogger, generic);
+            return result;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            releaseRetryInFlight(retryContext);
             return null;
         } catch (Exception e) {
             // Never log e.getMessage() or the exception itself in case it embeds the webhook URL.
             String simpleName = DiscordTestResult.safeExceptionName(e);
             warnLogger.accept("[ItemMilestoneLog] Discord webhook request failed (" + simpleName + ")");
+            finishRetryOutcome(destination, json, retryContext, false);
             return isTest ? DiscordTestResult.classifyException(e) : null;
         }
+    }
+
+    /** Keeps an interrupted/rejected resend eligible for the next tick without counting an attempt. */
+    private static void releaseRetryInFlight(@Nullable RetryContext retryContext) {
+        DiscordRetryQueue queue = retryQueue;
+        if (queue != null && retryContext != null && retryContext.entry() != null) {
+            queue.release(retryContext.entry());
+        }
+    }
+
+    /**
+     * step 7 PR-8 (F-150-111): persist a failed initial send, or update the entry behind a retry.
+     * Runs on the {@code itemmilestonelog-discord} thread; file writing is delegated to the I/O
+     * queue and never happens here.
+     */
+    private static void finishRetryOutcome(
+            DiscordRouting.Destination destination,
+            String json,
+            @Nullable RetryContext retryContext,
+            boolean success) {
+        DiscordRetryQueue queue = retryQueue;
+        if (queue == null || retryContext == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (retryContext.entry() != null) {
+            synchronized (DiscordNotifier.class) {
+                queue.complete(retryContext.entry(), success, now);
+            }
+            persistRetryQueue();
+            return;
+        }
+        if (success || !isExecutorAlive()) {
+            return;
+        }
+        synchronized (DiscordNotifier.class) {
+            queue.enqueue(DiscordRetryQueue.destinationKey(destination), json,
+                    uuidString(retryContext.playerUuid()), retryContext.worldFirst(), now);
+        }
+        persistRetryQueue();
     }
 
     @Nullable
@@ -3127,6 +3244,244 @@ public final class DiscordNotifier {
         } catch (IllegalStateException notLoaded) {
             return "[ItemMilestoneLog] Generic webhook returned HTTP " + status;
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // step 7 PR-8 (F-150-111): persisted retry queue
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Creates the per-session retry queue and schedules its lenient load on the I/O thread.
+     * The world file is never read or written on the server thread.
+     */
+    public static void startRetryQueue(@Nullable MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        Path file = server.getWorldPath(LevelResource.ROOT)
+                .resolve(ItemMilestoneLog.MOD_ID)
+                .resolve(DiscordRetryQueue.FILE_NAME);
+        DiscordRetryQueue queue = new DiscordRetryQueue(file);
+        synchronized (DiscordNotifier.class) {
+            retryQueue = queue;
+            retryLoadSubmitted = false;
+        }
+        submitRetryLoad(queue);
+    }
+
+    private static void submitRetryLoad(DiscordRetryQueue queue) {
+        synchronized (DiscordNotifier.class) {
+            if (retryQueue != queue || retryLoadSubmitted) {
+                return;
+            }
+            boolean submitted = MilestoneIo.submit(MilestoneIoLogic.TaskKind.DISCORD_RETRY, () -> {
+                try {
+                    queue.load();
+                } finally {
+                    synchronized (DiscordNotifier.class) {
+                        retryLoadSubmitted = false;
+                    }
+                }
+                if (queue.size() > 0) {
+                    persistRetryQueue();
+                }
+            });
+            retryLoadSubmitted = submitted;
+        }
+    }
+
+    /**
+     * Called once per server tick from the existing {@code ServerTickEvent.Post} hook. Reads only
+     * in-memory state; every actual send still goes through {@link #enqueueSend}.
+     */
+    public static void retryDueSends(@Nullable MinecraftServer server) {
+        if (server == null) {
+            return;
+        }
+        DiscordRetryQueue queue = retryQueue;
+        if (queue == null) {
+            return;
+        }
+        if (!queue.isLoaded()) {
+            submitRetryLoad(queue);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (DiscordRetryQueue.Entry entry : queue.takeDue(now)) {
+            try {
+                resendRetryEntry(server, queue, entry, now);
+            } catch (RuntimeException e) {
+                queue.release(entry);
+            }
+        }
+    }
+
+    private static void resendRetryEntry(
+            MinecraftServer server, DiscordRetryQueue queue, DiscordRetryQueue.Entry entry, long now) {
+        if (!retryStillAllowed(server, entry)) {
+            queue.discard(entry);
+            persistRetryQueue();
+            return;
+        }
+        Consumer<String> warnLogger = msg -> ItemMilestoneLog.LOGGER.warn(msg);
+        DestinationResolution main = resolveDestination(
+                DiscordRouting.Destination.MAIN, Config.DISCORD_WEBHOOK_URL.get(), System::getenv, warnLogger);
+        DestinationResolution worldFirst = resolveDestination(
+                DiscordRouting.Destination.WORLD_FIRST, Config.discordWorldFirstWebhookUrl(),
+                System::getenv, warnLogger);
+        DiscordRouting.Destination destination;
+        URI uri;
+        if (DiscordRouting.Destination.WORLD_FIRST.name().equals(entry.destinationKey())) {
+            if (worldFirst.resolved()) {
+                destination = DiscordRouting.Destination.WORLD_FIRST;
+                uri = worldFirst.deliverableUri();
+            } else if (main.resolved()) {
+                destination = DiscordRouting.Destination.MAIN;
+                uri = main.deliverableUri();
+            } else {
+                queue.discard(entry);
+                persistRetryQueue();
+                return;
+            }
+        } else {
+            if (!main.resolved()) {
+                queue.discard(entry);
+                persistRetryQueue();
+                return;
+            }
+            destination = DiscordRouting.Destination.MAIN;
+            uri = main.deliverableUri();
+        }
+        if (uri == null) {
+            // Dead-webhook suppression: move the entry forward without counting an attempt.
+            queue.postpone(entry, now + DiscordRetryQueue.backoffMillis(DiscordRetryQueue.BACKOFF_MILLIS.length));
+            persistRetryQueue();
+            return;
+        }
+        enqueueRetrySend(queue, entry, destination, uri);
+    }
+
+    /** Re-evaluates opt-out (D-150-277) and scope before a resend is handed to the sender. */
+    private static boolean retryStillAllowed(MinecraftServer server, DiscordRetryQueue.Entry entry) {
+        if (entry.playerUuid() == null) {
+            return true;
+        }
+        UUID playerId;
+        try {
+            playerId = UUID.fromString(entry.playerUuid());
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
+        try {
+            MilestoneData data = MilestoneData.get(server);
+            if (!shouldPostToDiscord(data, playerId)) {
+                return false;
+            }
+            return entry.worldFirst() || !"world_first".equals(Config.DISCORD_NOTIFY_SCOPE.get());
+        } catch (RuntimeException notReady) {
+            // Keep the entry when SavedData is not available yet; the next tick rechecks it.
+            return true;
+        }
+    }
+
+    private static void enqueueRetrySend(
+            DiscordRetryQueue queue,
+            DiscordRetryQueue.Entry entry,
+            DiscordRouting.Destination destination,
+            URI uri) {
+        synchronized (DiscordNotifier.class) {
+            ExecutorService exec = ensureExecutor();
+            HttpClient client = ensureClient();
+            RetryContext retryContext =
+                    new RetryContext(parseUuid(entry.playerUuid()), entry.worldFirst(), entry);
+            try {
+                exec.execute(() -> send(client, destination, uri, entry.payload(), false, retryContext));
+            } catch (RejectedExecutionException e) {
+                queue.release(entry);
+                noteDropped("retry queue rejected a resend", 1);
+            }
+        }
+    }
+
+    /** Schedules a full-snapshot write on the I/O thread; never writes from the sender thread. */
+    private static void persistRetryQueue() {
+        DiscordRetryQueue queue = retryQueue;
+        if (queue == null || !queue.isLoaded()) {
+            return;
+        }
+        MilestoneIo.submit(MilestoneIoLogic.TaskKind.DISCORD_RETRY, () -> {
+            try {
+                queue.writeNow();
+            } catch (IOException e) {
+                ItemMilestoneLog.LOGGER.warn("[ItemMilestoneLog] Failed to write the Discord retry queue");
+            }
+        });
+    }
+
+    /** Read-only snapshot for {@code /milestonelog discordretry list}. */
+    static List<DiscordRetryQueue.Entry> retryEntries() {
+        DiscordRetryQueue queue = retryQueue;
+        return queue == null || !queue.isLoaded() ? List.of() : queue.entries();
+    }
+
+    /** {@code /milestonelog discordretry purge}: returns the number removed. */
+    static int purgeRetries() {
+        DiscordRetryQueue queue = retryQueue;
+        if (queue == null || !queue.isLoaded()) {
+            return 0;
+        }
+        int removed = queue.purge();
+        persistRetryQueue();
+        return removed;
+    }
+
+    /** {@code /milestonelog discordretry resend}: marks every entry due and returns the count. */
+    static int forceResendRetries() {
+        DiscordRetryQueue queue = retryQueue;
+        if (queue == null || !queue.isLoaded()) {
+            return 0;
+        }
+        int forced = queue.forceAllDue(System.currentTimeMillis());
+        persistRetryQueue();
+        return forced;
+    }
+
+    /** Test seam: installs a queue without a live server. */
+    static void installRetryQueueForTest(DiscordRetryQueue queue) {
+        synchronized (DiscordNotifier.class) {
+            retryQueue = queue;
+            retryLoadSubmitted = false;
+        }
+    }
+
+    /** Test seam: clears the installed queue. */
+    static void resetRetryQueueForTest() {
+        synchronized (DiscordNotifier.class) {
+            retryQueue = null;
+            retryLoadSubmitted = false;
+        }
+    }
+
+    /** Test seam: runs the same persistence path used after a queue mutation. */
+    static void persistRetryQueueForTest() {
+        persistRetryQueue();
+    }
+
+    @Nullable
+    private static UUID parseUuid(@Nullable String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static String uuidString(@Nullable UUID uuid) {
+        return uuid != null ? uuid.toString() : null;
     }
 
     private static synchronized ExecutorService ensureExecutor() {
@@ -3218,6 +3573,10 @@ public final class DiscordNotifier {
         WORLD_FIRST_STATE.reset();
         TEST_IN_PROGRESS.set(false);
         DIGEST_THROTTLER.reset();
+        // step 7 PR-8 (F-150-111): the file is already written by the stop-time I/O drain; the
+        // in-memory snapshot is per-session and is re-read on the next server start.
+        retryQueue = null;
+        retryLoadSubmitted = false;
     }
 
     private static void discardUndelivered(List<Runnable> undelivered) {

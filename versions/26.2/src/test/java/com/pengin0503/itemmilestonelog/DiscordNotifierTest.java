@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -2774,6 +2776,34 @@ class DiscordNotifierTest {
                     "shutdown must count every queued post it discards: " + DiscordNotifier.droppedPostCount());
         } finally {
             release.countDown();
+        }
+    }
+
+    // step 7 PR-8 (F-150-111): DISCORD_RETRY writes join the existing stop-time I/O drain.
+    @Test
+    void discordRetryWritesJoinTheStopDrain() throws Exception {
+        Path dir = Files.createTempDirectory("iml-discord-retry-");
+        Path file = dir.resolve(DiscordRetryQueue.FILE_NAME);
+        MilestoneIo.start(message -> {
+        });
+        try {
+            DiscordRetryQueue queue = new DiscordRetryQueue(file);
+            queue.markLoaded();
+            queue.enqueue("MAIN", "{\"content\":\"queued\"}", null, false, 0L);
+            DiscordNotifier.installRetryQueueForTest(queue);
+            DiscordNotifier.persistRetryQueueForTest();
+            MilestoneIo.beginStopping();
+            MilestoneIoQueue current = MilestoneIo.current();
+            assertNotNull(current);
+            MilestoneIoLogic.DrainResult drain = current.awaitDrain(5000L, null);
+            assertTrue(drain.completed(), "the retry write must join the stop drain");
+            assertTrue(Files.isRegularFile(file), "the retry file must be written during the drain");
+        } finally {
+            DiscordNotifier.resetRetryQueueForTest();
+            MilestoneIo.reset();
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(dir.resolve(DiscordRetryQueue.FILE_NAME + ".tmp"));
+            Files.deleteIfExists(dir);
         }
     }
 
