@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CommandHelpTest {
     private static final Set<String> ADMIN_ONLY = Set.of(
             "exportall", "exporthtmlall", "exportcsvall", "importall", "exportmdall", "exportmatrix",
-            "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordstatus", "backup");
+            "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordretry", "discordstatus", "backup");
 
     private static List<String> namesOf(List<CommandHelp.Entry> entries) {
         return entries.stream().map(CommandHelp.Entry::name).toList();
@@ -38,7 +38,7 @@ class CommandHelpTest {
                 "export", "exporthtml", "exportcsv", "import",
                 "exportall", "exporthtmlall", "exportcsvall", "importall",
                 "exportmd", "exportmdall", "exportmatrix",
-                "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordstatus",
+                "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordretry", "discordstatus",
                 "doctor", "backup", "help"
         );
         List<String> actual = namesOf(CommandHelp.ENTRIES);
@@ -70,7 +70,7 @@ class CommandHelpTest {
                 "compare", "timeline", "timelinetag", "modstats", "presetstats", "presetmatrix",
                 "exportall", "exporthtmlall", "exportcsvall", "importall",
                 "exportmdall", "exportmatrix",
-                "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordstatus",
+                "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordretry", "discordstatus",
                 "doctor", "backup", "help"
         ), visible);
 

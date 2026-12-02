@@ -165,6 +165,8 @@ public final class CommandHelp {
             new Entry("renameitem", false, Gate.NONE),
             new Entry("renametag", false, Gate.NONE),
             new Entry("discordtest", false, Gate.NONE),
+            // step 7 PR-8 (F-150-111): top-level literal; list/purge/resend are children (D-150-284).
+            new Entry("discordretry", false, Gate.NONE),
             // PR-3 (F-150-54): `discordstatus digest` is a child, so it has no separate entry.
             new Entry("discordstatus", false, Gate.NONE),
             // PR-2 (F-150-52): standalone read-only diagnostics. `admin debug` is a child of

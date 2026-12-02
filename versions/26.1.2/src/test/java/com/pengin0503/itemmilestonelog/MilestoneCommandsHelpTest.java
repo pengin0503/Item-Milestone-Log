@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MilestoneCommandsHelpTest {
     private static final Set<String> ADMIN_ONLY = Set.of(
             "exportall", "exporthtmlall", "exportcsvall", "importall", "exportmdall", "exportmatrix",
-            "admin", "prunedata", "renameitem", "renametag", "discordtest", "doctor", "discordstatus", "backup");
+            "admin", "prunedata", "renameitem", "renametag", "discordtest", "discordretry", "doctor", "discordstatus", "backup");
 
     private static CommandDispatcher<CommandSourceStack> buildDispatcher(Predicate<CommandSourceStack> adminRequirement) {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();

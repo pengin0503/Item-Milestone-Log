@@ -54,6 +54,8 @@ public class ItemMilestoneLog {
     private static void onServerStarting(ServerStartingEvent event) {
         // F-140-3 (N45): fresh daemon I/O executor for every server session.
         MilestoneServerStop.onServerStarting();
+        // step 7 PR-8 (F-150-111): load <world>/itemmilestonelog/discord-retry.json on the I/O thread.
+        DiscordNotifier.startRetryQueue(event.getServer());
         int custom = Presets.reload();
         LOGGER.info("[ItemMilestoneLog] Loaded {} preset(s) ({} custom)", Presets.names().size(), custom);
         MilestoneService.warnUnknownFirstJoinPresets();

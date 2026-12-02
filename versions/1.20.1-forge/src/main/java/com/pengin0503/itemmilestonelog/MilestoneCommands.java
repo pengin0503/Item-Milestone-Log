@@ -1068,6 +1068,13 @@ public final class MilestoneCommands {
                                         .executes(ctx -> discordTestPayload(ctx))))
                         .then(literal("payload")
                                 .executes(ctx -> discordTestPayload(ctx))))
+                // step 7 PR-8 (F-150-111): reuse the existing DISCORDTEST node (D-150-282).
+                .then(literal("discordretry")
+                        .requires(discordTestRequirement)
+                        .executes(MilestoneCommands::discordRetryList)
+                        .then(literal("list").executes(MilestoneCommands::discordRetryList))
+                        .then(literal("purge").executes(MilestoneCommands::discordRetryPurge))
+                        .then(literal("resend").executes(MilestoneCommands::discordRetryResend)))
                 // PR-3 (F-150-54): the parent accepts either node so a digest-only operator can
                 // reach the child; the bare handler re-checks DISCORD_STATUS for its own gate.
                 .then(literal("discordstatus")
@@ -4393,6 +4400,48 @@ public final class MilestoneCommands {
             source.sendSuccess(() -> renderLine(source, line), false);
         }
         return lines.size();
+    }
+
+    // ------------------------------------------------ F-150-111 discordretry (step 7 PR-8)
+
+    private static int discordRetryList(CommandContext<CommandSourceStack> ctx) {
+        return sendDiscordRetryList(ctx.getSource(), DiscordNotifier.retryEntries());
+    }
+
+    /**
+     * F-150-111: count, logical destination name and remaining attempts only. The payload body
+     * (which may contain item names / player text) and any webhook URL are never rendered.
+     */
+    static int sendDiscordRetryList(CommandSourceStack source, List<DiscordRetryQueue.Entry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            source.sendSuccess(() -> ServerLang.tr(source,
+                    "message.itemmilestonelog.discordretry_empty"), false);
+            return 1;
+        }
+        source.sendSuccess(() -> ServerLang.tr(source,
+                "message.itemmilestonelog.discordretry_list_header", entries.size()), false);
+        int lines = 1;
+        for (DiscordRetryQueue.Entry entry : entries) {
+            source.sendSuccess(() -> ServerLang.tr(source,
+                    "message.itemmilestonelog.discordretry_list_row",
+                    entry.destinationKey(), entry.remainingAttempts()), false);
+            lines++;
+        }
+        return lines;
+    }
+
+    private static int discordRetryPurge(CommandContext<CommandSourceStack> ctx) {
+        int removed = DiscordNotifier.purgeRetries();
+        return send(ctx, ServerLang.tr(ctx.getSource(),
+                "message.itemmilestonelog.discordretry_purged", removed));
+    }
+
+    private static int discordRetryResend(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        int forced = DiscordNotifier.forceResendRetries();
+        DiscordNotifier.retryDueSends(source.getServer());
+        return send(ctx, ServerLang.tr(source,
+                "message.itemmilestonelog.discordretry_resend_queued", forced));
     }
 
     /** F-150-54: explicit digest using the existing MAIN-webhook path, once per invocation. */
