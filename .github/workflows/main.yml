@@ -193,8 +193,11 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
+      # Fabric Loom 1.19.7 requires Gradle >= 9.8.0, while the root wrapper
+      # stays on 9.2.1 for the NeoForge jobs, so the Fabric build uses its
+      # own wrapper (versions/26.3-fabric/gradlew, Gradle 9.8.0).
       - name: Build and run unit tests
-        run: ./gradlew -p versions/${{ matrix.mc }}-fabric build --console=plain
+        run: versions/${{ matrix.mc }}-fabric/gradlew -p versions/${{ matrix.mc }}-fabric build --console=plain
 
       - name: Upload the Fabric jar
         uses: actions/upload-artifact@v6
