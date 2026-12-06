@@ -48,6 +48,11 @@ dependencies {
     implementation "net.fabricmc:fabric-loader:${loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
 
+    // javax.annotation.Nullable (used by common/ and the Fabric tree) is not on Loom's
+    // Minecraft classpath, unlike NeoForge which brings jsr305 transitively. Compile-time only:
+    // the annotation has no runtime behaviour in this mod.
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
