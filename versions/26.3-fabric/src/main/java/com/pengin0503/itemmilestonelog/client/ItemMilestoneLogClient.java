@@ -53,7 +53,9 @@ import java.util.Map;
  * degradation: no client-side sound suppression).
  */
 public final class ItemMilestoneLogClient implements ClientModInitializer {
-    public static final KeyMapping.Category KEY_CATEGORY = new KeyMapping.Category(
+    // KeyMapping.Category.register is the Fabric/vanilla equivalent of NeoForge's
+    // RegisterKeyMappingsEvent#registerCategory: it adds the category to the Controls list.
+    public static final KeyMapping.Category KEY_CATEGORY = KeyMapping.Category.register(
             Identifier.fromNamespaceAndPath(ItemMilestoneLog.MOD_ID, "general"));
     public static final String KEY_OPEN_GUI = "key." + ItemMilestoneLog.MOD_ID + ".open_gui";
     public static final String KEY_ADD_HOVERED = "key." + ItemMilestoneLog.MOD_ID + ".add_hovered";

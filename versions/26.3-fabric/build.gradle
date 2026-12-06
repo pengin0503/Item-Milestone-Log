@@ -26,6 +26,8 @@ sourceSets.test.java {
 }
 
 repositories {
+    // Loom adds the Minecraft/Fabric repositories itself; JUnit comes from Maven Central.
+    mavenCentral()
 }
 
 loom {
@@ -59,6 +61,9 @@ tasks.named('test', Test) {
     useJUnitPlatform()
     // Lets ServerLangTest check that every message key used in the code has an English text.
     systemProperty 'itemmilestonelog.mainSourceDir', file('src/main/java').absolutePath
+    // Registers MinecraftTestBootstrap, the Fabric equivalent of ModDevGradle's unit-test
+    // harness (version detection + built-in registry bootstrap) through META-INF/services.
+    systemProperty 'junit.jupiter.extensions.autodetection.enabled', 'true'
 }
 
 processResources {
