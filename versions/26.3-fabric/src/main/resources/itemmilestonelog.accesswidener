@@ -1,0 +1,6 @@
+accessWidener v2 official
+
+# Vanilla 26.3 only exposes the hovered slot through the private
+# getHoveredSlot(double, double); NeoForge added a public no-arg getter that returns this
+# protected field. Widening only the field lets the Fabric tree read the exact same value.
+accessible	field	net/minecraft/client/gui/screens/inventory/AbstractContainerScreen	hoveredSlot	Lnet/minecraft/world/inventory/Slot;

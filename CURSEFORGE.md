@@ -51,9 +51,10 @@ so tag each file with all of those game versions (not just the first one).
 | `itemmilestonelog-neoforge-1.21.9-1.21.10-1.3.1.jar` | Item Milestone Log 1.3.1 (MC 1.21.9–1.21.10) | 1.21.9, 1.21.10 | NeoForge | Java 21 | Client, Server |
 | `itemmilestonelog-neoforge-1.21.11-1.3.1.jar` | Item Milestone Log 1.3.1 (MC 1.21.11) | 1.21.11 | NeoForge | Java 21 | Client, Server |
 | `itemmilestonelog-forge-1.20.1-1.3.1.jar` | Item Milestone Log 1.3.1 (MC 1.20.1) | 1.20.1 | Forge | Java 17 | Client, Server |
+| `itemmilestonelog-fabric-26.3-1.3.1.jar` | Item Milestone Log 1.3.1 (MC 26.3, Fabric) | 26.3 | Fabric | Java 25 | Client, Server |
 
 - Release type: **Release**.
-- Related projects: none (the mod only needs NeoForge, or Forge for 1.20.1).
+- Related projects: none (the mod only needs NeoForge, Forge for 1.20.1, or Fabric Loader + Fabric API for the Fabric file).
 - Environment: the mod is needed on the server (or in singleplayer); on a dedicated
   server the client side is optional and only adds the GUI. If CurseForge offers only
   one choice, pick the setting that marks it as working on both client and server.
