@@ -20,6 +20,7 @@ import com.pengin0503.itemmilestonelog.network.SyncMilestonesPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -63,10 +64,10 @@ public final class ClientDiagCommands {
                 channel(connection, SyncExtraPayload.TYPE),
                 channel(connection, MilestoneEffectPayload.TYPE),
                 new boolean[]{
-                        ItemMilestoneLogClient.OPEN_GUI_MAPPING.getKey() != InputConstants.UNKNOWN,
-                        ItemMilestoneLogClient.ADD_HOVERED_MAPPING.getKey() != InputConstants.UNKNOWN,
-                        ItemMilestoneLogClient.MUTE_NOTIFICATION_SOUND_MAPPING.getKey() != InputConstants.UNKNOWN,
-                        ItemMilestoneLogClient.COPY_RECENT_MAPPING.getKey() != InputConstants.UNKNOWN
+                        KeyMappingHelper.getBoundKeyOf(ItemMilestoneLogClient.OPEN_GUI_MAPPING) != InputConstants.UNKNOWN,
+                        KeyMappingHelper.getBoundKeyOf(ItemMilestoneLogClient.ADD_HOVERED_MAPPING) != InputConstants.UNKNOWN,
+                        KeyMappingHelper.getBoundKeyOf(ItemMilestoneLogClient.MUTE_NOTIFICATION_SOUND_MAPPING) != InputConstants.UNKNOWN,
+                        KeyMappingHelper.getBoundKeyOf(ItemMilestoneLogClient.COPY_RECENT_MAPPING) != InputConstants.UNKNOWN
                 },
                 cached.present(), snapshot.savedAtMillis(),
                 snapshot.targets().size(), snapshot.records().size(), snapshot.presets().size(),

@@ -46,7 +46,7 @@ final class BackupVerify {
         try {
             DynamicOps<Tag> ops = registries != null
                     ? registries.createSerializationContext(NbtOps.INSTANCE) : NbtOps.INSTANCE;
-            MilestoneData snapshot = MilestoneData.TYPE.codecFactory().create(null)
+            MilestoneData snapshot = MilestoneData.TYPE.codec()
                     .parse(ops, data).getOrThrow();
             return BackupVerifyResult.ok(snapshot.allPlayers().size(), snapshot.worldFirsts().size(),
                     schema.retainedVersion());

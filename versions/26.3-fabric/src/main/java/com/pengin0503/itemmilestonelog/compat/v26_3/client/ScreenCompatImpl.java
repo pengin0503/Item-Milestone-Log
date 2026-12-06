@@ -22,6 +22,9 @@ public final class ScreenCompatImpl implements ScreenCompat {
 
     @Override
     public @Nullable Slot hoveredSlot(AbstractContainerScreen<?> screen) {
-        return screen.getHoveredSlot();
+        // NeoForge's no-arg getHoveredSlot() is just `return this.hoveredSlot;`. Vanilla only
+        // exposes the private getHoveredSlot(double, double) that fills this protected field on
+        // every frame, so the field is the exact equivalent. The access widener widens only it.
+        return screen.hoveredSlot;
     }
 }

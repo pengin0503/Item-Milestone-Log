@@ -185,10 +185,10 @@ public final class ItemMilestoneLogClient implements ClientModInitializer {
     /** F-150-82: report a duplicate key binding once; never change a player's assignment. */
     private static void warnKeyConflicts() {
         Map<String, Integer> bindings = new HashMap<>();
-        bindings.put(KEY_OPEN_GUI, OPEN_GUI_MAPPING.getKey().getValue());
-        bindings.put(KEY_ADD_HOVERED, ADD_HOVERED_MAPPING.getKey().getValue());
-        bindings.put(KEY_MUTE_NOTIFICATION_SOUND, MUTE_NOTIFICATION_SOUND_MAPPING.getKey().getValue());
-        bindings.put(KEY_COPY_RECENT, COPY_RECENT_MAPPING.getKey().getValue());
+        bindings.put(KEY_OPEN_GUI, KeyMappingHelper.getBoundKeyOf(OPEN_GUI_MAPPING).getValue());
+        bindings.put(KEY_ADD_HOVERED, KeyMappingHelper.getBoundKeyOf(ADD_HOVERED_MAPPING).getValue());
+        bindings.put(KEY_MUTE_NOTIFICATION_SOUND, KeyMappingHelper.getBoundKeyOf(MUTE_NOTIFICATION_SOUND_MAPPING).getValue());
+        bindings.put(KEY_COPY_RECENT, KeyMappingHelper.getBoundKeyOf(COPY_RECENT_MAPPING).getValue());
         List<AccessibilityPolicy.Conflict> conflicts = AccessibilityPolicy.detectConflicts(bindings);
         if (!conflicts.isEmpty()) {
             ClientNotice.overlay(Component.translatable("message.itemmilestonelog.key_conflict",
@@ -215,10 +215,10 @@ public final class ItemMilestoneLogClient implements ClientModInitializer {
 
     private static UnboundKeyHintPolicy.Keys unboundKeys() {
         return new UnboundKeyHintPolicy.Keys(
-                OPEN_GUI_MAPPING.getKey() == InputConstants.UNKNOWN,
-                ADD_HOVERED_MAPPING.getKey() == InputConstants.UNKNOWN,
-                MUTE_NOTIFICATION_SOUND_MAPPING.getKey() == InputConstants.UNKNOWN,
-                COPY_RECENT_MAPPING.getKey() == InputConstants.UNKNOWN);
+                KeyMappingHelper.getBoundKeyOf(OPEN_GUI_MAPPING) == InputConstants.UNKNOWN,
+                KeyMappingHelper.getBoundKeyOf(ADD_HOVERED_MAPPING) == InputConstants.UNKNOWN,
+                KeyMappingHelper.getBoundKeyOf(MUTE_NOTIFICATION_SOUND_MAPPING) == InputConstants.UNKNOWN,
+                KeyMappingHelper.getBoundKeyOf(COPY_RECENT_MAPPING) == InputConstants.UNKNOWN);
     }
 
     /**

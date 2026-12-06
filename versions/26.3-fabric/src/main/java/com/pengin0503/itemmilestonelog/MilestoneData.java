@@ -585,7 +585,12 @@ public class MilestoneData extends SavedData {
     static final SavedDataType<MilestoneData> TYPE = new SavedDataType<>(
             DATA_ID,
             MilestoneData::new,
-            CODEC
+            CODEC,
+            // NeoForge's 3-arg convenience constructor passed a null DataFixTypes (no DFU
+            // upgrade). Vanilla's 4-arg record requires the value explicitly; Fabric API's
+            // SavedDataStorageMixin returns the tag unchanged when it is null, so null keeps
+            // NeoForge's "no data fixer" behaviour instead of applying an unrelated vanilla one.
+            null
     );
 
     private final Map<UUID, PlayerData> players = new LinkedHashMap<>();

@@ -14,6 +14,7 @@
   "license": "All Rights Reserved (Custom License - see LICENSE file)",
   "icon": "logo.png",
   "environment": "*",
+  "accessWidener": "itemmilestonelog.accesswidener",
   "entrypoints": {
     "main": [
       "com.pengin0503.itemmilestonelog.ItemMilestoneLog"

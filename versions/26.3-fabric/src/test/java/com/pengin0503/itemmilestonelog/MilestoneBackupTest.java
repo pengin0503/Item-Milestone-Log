@@ -152,7 +152,7 @@ class MilestoneBackupTest {
 
         // Decode through MilestoneData.TYPE's Codec path (exact path used by SavedDataStorage.readSavedData)
         RegistryOps<Tag> ops = registries.createSerializationContext(NbtOps.INSTANCE);
-        MilestoneData loaded = MilestoneData.TYPE.codecFactory().create(null)
+        MilestoneData loaded = MilestoneData.TYPE.codec()
                 .parse(ops, rawRoot.get("data"))
                 .getOrThrow();
         assertDataEquals(original, loaded);

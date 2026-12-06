@@ -31,6 +31,8 @@ repositories {
 }
 
 loom {
+    accessWidenerPath = file("src/main/resources/itemmilestonelog.accesswidener")
+
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
