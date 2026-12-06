@@ -90,7 +90,12 @@ processResources {
 }
 
 jar {
+    // `rename` is evaluated at task execution time. With the configuration cache enabled,
+    // Gradle restores this closure's script owner as a broken script, so project properties
+    // (bare `mod_id` or `project.mod_id`) cannot be read inside it. Resolve the value now,
+    // at configuration time, and let the execution-time closure capture it.
+    def jarModId = mod_id
     from('../../LICENSE') {
-        rename { "${it}_${mod_id}" }
+        rename { "${it}_${jarModId}" }
     }
 }
