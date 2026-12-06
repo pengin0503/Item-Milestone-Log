@@ -248,8 +248,11 @@ public final class Tracker {
     /** F8b: defaultTargets tags already warned about since the last tag (re)load. */
     private static final Set<String> WARNED_DEFAULT_TAGS = ConcurrentHashMap.newKeySet();
 
-    /** Last observed game mode per player, so leaving creative/spectator is detected on Fabric. */
-    private static final Map<UUID, GameType> LAST_GAME_MODES = new ConcurrentHashMap<>();
+    /** Creative/spectator flags last seen per player, so leaving the pause is detected on Fabric. */
+    private static final Map<UUID, ModeFlags> LAST_GAME_MODES = new ConcurrentHashMap<>();
+
+    private record ModeFlags(boolean creative, boolean spectator) {
+    }
 
     /**
      * F8b: rebuilds the {@link TagTargets} cache whenever tags are (re)loaded (server start,
@@ -289,10 +292,10 @@ public final class Tracker {
     /** Per-player scan plus the creative/spectator mode-change handoff, once per server tick. */
     private static void tickPlayers(MinecraftServer server) {
         for (ServerPlayer player : List.copyOf(server.getPlayerList().getPlayers())) {
-            GameType current = player.gameMode();
-            GameType previous = LAST_GAME_MODES.put(player.getUUID(), current);
-            if (previous != null && previous != current) {
-                handleGameModeChange(player, previous, current);
+            ModeFlags current = new ModeFlags(player.isCreative(), player.isSpectator());
+            ModeFlags previous = LAST_GAME_MODES.put(player.getUUID(), current);
+            if (previous != null && !previous.equals(current)) {
+                handleGameModeChange(player, previous.creative(), previous.spectator());
             }
             onPlayerTick(player);
         }
@@ -797,11 +800,13 @@ public final class Tracker {
         }
     }
 
-    public static void handleGameModeChange(ServerPlayer player, GameType currentMode, GameType newMode) {
+    public static void handleGameModeChange(ServerPlayer player, boolean wasCreative, boolean wasSpectator) {
         if (player instanceof FakePlayer || !Config.IGNORE_CREATIVE_AND_SPECTATOR.get()) {
             return;
         }
-        if (!isLeavingCreativeOrSpectator(currentMode, newMode)) {
+        // Fabric has no game-mode-change event; the caller compares the previous tick's flags.
+        if (!isLeavingCreativeOrSpectator(wasCreative, wasSpectator,
+                player.isCreative(), player.isSpectator())) {
             return;
         }
         Set<String> carried = new LinkedHashSet<>();
@@ -929,6 +934,12 @@ public final class Tracker {
 
     static boolean isLeavingCreativeOrSpectator(GameType currentMode, GameType newMode) {
         return isCreativeOrSpectator(currentMode) && !isCreativeOrSpectator(newMode);
+    }
+
+    /** Boolean form used by the per-tick flag comparison (kept in sync with the GameType form). */
+    static boolean isLeavingCreativeOrSpectator(boolean wasCreative, boolean wasSpectator,
+                                                boolean isCreative, boolean isSpectator) {
+        return (wasCreative || wasSpectator) && !(isCreative || isSpectator);
     }
 
     private static boolean isCreativeOrSpectator(GameType mode) {
