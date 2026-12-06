@@ -133,7 +133,7 @@ public final class ItemMilestoneLogClient implements ClientModInitializer {
         });
         ModNetworking.setClientSyncExtraHandler(ClientMilestoneHandler::onSyncExtraReceived);
         ModNetworking.setClientEffectHandler(ClientEffects::onEffect);
-        ModNetworking.registerClientReceivers();
+        ClientNetworking.register();
 
         KeyMappingHelper.registerKeyMapping(OPEN_GUI_MAPPING, KeyMappingContext.IN_GAME);
         KeyMappingHelper.registerKeyMapping(ADD_HOVERED_MAPPING, KeyMappingContext.IN_SCREEN);

@@ -2,7 +2,6 @@ package com.pengin0503.itemmilestonelog.network;
 
 import com.pengin0503.itemmilestonelog.ItemMilestoneLog;
 import com.pengin0503.itemmilestonelog.MilestoneService;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
@@ -129,16 +128,6 @@ public final class ModNetworking {
                 (payload, context) -> handleAction(payload, context.player()));
     }
 
-    /** Registers the client-bound receivers; called from the client entrypoint only. */
-    public static void registerClientReceivers() {
-        ClientPlayNetworking.registerGlobalReceiver(SyncMilestonesPayload.TYPE,
-                (payload, context) -> handleSyncClient(payload));
-        ClientPlayNetworking.registerGlobalReceiver(SyncExtraPayload.TYPE,
-                (payload, context) -> handleSyncExtraClient(payload));
-        ClientPlayNetworking.registerGlobalReceiver(MilestoneEffectPayload.TYPE,
-                (payload, context) -> handleEffectClient(payload));
-    }
-
     private static void handleRequestSync(RequestSyncPayload payload, ServerPlayer player) {
         if (player == null || !tryAcquireRateLimit(player)) {
             return;
@@ -170,21 +159,21 @@ public final class ModNetworking {
         }
     }
 
-    private static void handleSyncClient(SyncMilestonesPayload payload) {
-        ItemMilestoneLog.LOGGER.debug(
-                "[ItemMilestoneLog] Received SyncMilestonesPayload (targets={}, records={}, presets={}, openScreen={})",
-                payload.targets().size(), payload.records().size(), payload.presets().size(), payload.openScreen());
+    // The client-bound receivers live in the client package (ClientNetworking) so that this
+    // class, which is loaded on a dedicated server, never resolves a client-only class.
+
+    /** Client dispatch seam: delivers a validated snapshot to the registered client handler. */
+    public static void dispatchClientSync(SyncMilestonesPayload payload) {
         clientSyncHandler.accept(payload);
     }
 
-    private static void handleSyncExtraClient(SyncExtraPayload payload) {
-        ItemMilestoneLog.LOGGER.debug(
-                "[ItemMilestoneLog] Received SyncExtraPayload (worldFirsts={}, readOnlyPresets={})",
-                payload.worldFirsts().size(), payload.readOnlyPresets().size());
+    /** Client dispatch seam: delivers the optional extra metadata to the client handler. */
+    public static void dispatchClientSyncExtra(SyncExtraPayload payload) {
         clientSyncExtraHandler.accept(payload);
     }
 
-    private static void handleEffectClient(MilestoneEffectPayload payload) {
+    /** Client dispatch seam: delivers the optional effect to the client handler. */
+    public static void dispatchClientEffect(MilestoneEffectPayload payload) {
         clientEffectHandler.accept(payload);
     }
 }
