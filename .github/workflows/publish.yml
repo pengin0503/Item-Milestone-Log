@@ -117,7 +117,7 @@ jobs:
           fi
           echo "Version groups present in the CurseForge versions list:"
           jq -r 'group_by(.gameVersionTypeID)[] | "type \(.[0].gameVersionTypeID): \(length) entries, e.g. \(.[0].name), \(.[1].name // "-")"' cf-versions.json
-          jq -r '.[] | select(.name == "Client" or .name == "Server" or .name == "NeoForge" or .name == "Forge") | "special: \(.id) \(.name) type \(.gameVersionTypeID)"' cf-versions.json
+          jq -r '.[] | select(.name == "Client" or .name == "Server" or .name == "NeoForge" or .name == "Forge" or .name == "Fabric") | "special: \(.id) \(.name) type \(.gameVersionTypeID)"' cf-versions.json
 
           # The loader tags all live in CurseForge type 68441. Resolve a loader id
           # only when exactly one entry of that type has the name; a duplicate is an
@@ -137,13 +137,18 @@ jobs:
           # loader, so a NeoForge-only (or Forge-only) release behaves as before.
           needs_neoforge=$(jq -r 'any(.files[]; (.loader // "neoforge") == "neoforge")' "$MANIFEST")
           needs_forge=$(jq -r 'any(.files[]; (.loader // "neoforge") == "forge")' "$MANIFEST")
+          needs_fabric=$(jq -r 'any(.files[]; (.loader // "neoforge") == "fabric")' "$MANIFEST")
           neoforge_id=""
           forge_id=""
+          fabric_id=""
           if [ "$needs_neoforge" = "true" ]; then
             neoforge_id=$(resolve_unique_id "NeoForge" "NeoForge")
           fi
           if [ "$needs_forge" = "true" ]; then
             forge_id=$(resolve_unique_id "Forge" "Forge")
+          fi
+          if [ "$needs_fabric" = "true" ]; then
+            fabric_id=$(resolve_unique_id "Fabric" "Fabric")
           fi
 
           # Idempotency: list the project's files once and skip a manifest jar whose
@@ -215,6 +220,8 @@ jobs:
             loader=$(jq -r '.loader // "neoforge"' <<< "$entry")
             if [ "$loader" = "forge" ]; then
               loader_id="$forge_id"
+            elif [ "$loader" = "fabric" ]; then
+              loader_id="$fabric_id"
             else
               loader_id="$neoforge_id"
             fi

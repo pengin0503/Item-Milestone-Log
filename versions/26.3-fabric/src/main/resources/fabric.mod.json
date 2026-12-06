@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "Track item milestones per player, with presets, world-firsts, rankings and Discord export.",
+  "authors": [
+    "pengin0503"
+  ],
+  "contact": {
+    "homepage": "https://github.com/pengin0503/Item-Milestone-Log",
+    "sources": "https://github.com/pengin0503/Item-Milestone-Log"
+  },
+  "license": "All Rights Reserved (Custom License - see LICENSE file)",
+  "icon": "logo.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.pengin0503.itemmilestonelog.ItemMilestoneLog"
+    ],
+    "client": [
+      "com.pengin0503.itemmilestonelog.client.ItemMilestoneLogClient"
+    ],
+    "server": [
+      "com.pengin0503.itemmilestonelog.ItemMilestoneLogServer"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

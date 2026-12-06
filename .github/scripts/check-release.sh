@@ -30,7 +30,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # Every version project that ships in this release. 1.20.1-forge has its own
 # ForgeGradle build but shares the same mod_version as the NeoForge projects
 # (docs/DESIGN_1.20.1.md section 8.3).
-MC_VERSIONS=(1.21.1 26.1.2 26.2 26.3 1.20.1-forge)
+MC_VERSIONS=(1.21.1 26.1.2 26.2 26.3 1.20.1-forge 26.3-fabric)
 
 prop() { grep -E "^$2=" "$ROOT/versions/$1/gradle.properties" | cut -d= -f2-; }
 
@@ -61,12 +61,13 @@ if ! jq -e '
       and ((.loader // "neoforge") as $loader
            | if $loader == "neoforge" then (.neoforge_min | type == "string" and length > 0)
              elif $loader == "forge" then (.forge_min | type == "string" and length > 0)
+             elif $loader == "fabric" then (.fabric_loader_min | type == "string" and length > 0)
              else false end)
       and (.java | type == "number"))
   ' "$MANIFEST" > /dev/null 2>&1; then
   echo "  FAIL  $MANIFEST is not valid JSON or does not match the expected shape"
   echo "        ({\"files\": [{\"file\", \"game_versions\": [...], \"loader\","
-  echo "          \"neoforge_min\" or \"forge_min\", \"java\"}, ...]})"
+  echo "          \"neoforge_min\", \"forge_min\" or \"fabric_loader_min\", \"java\"}, ...]})"
   exit 1
 fi
 CONCRETE="$(jq --arg v "$VERSION" '.files |= map(.file |= gsub("\\{version\\}"; $v))' "$MANIFEST")"
@@ -175,6 +176,8 @@ fi
            else .game_versions[0] end) as $mc
       | (if (.loader // "neoforge") == "forge"
            then "Forge \(.forge_min) or newer"
+           elif (.loader // "neoforge") == "fabric"
+           then "Fabric Loader \(.fabric_loader_min) or newer"
            else "NeoForge \(.neoforge_min) or newer" end) as $loader
       | "| \($mc) | `\(.file)` | \($loader) | \(.java) |"' <<< "$CONCRETE"
   fi

@@ -1,0 +1,84 @@
+plugins {
+    id 'java-library'
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-fabric-${minecraft_version}"
+}
+
+sourceSets.main.resources {
+    srcDir('../../common/resources')
+    exclude("**/*.bbmodel")
+}
+
+sourceSets.main.java {
+    // Pure-Java logic shared across all Minecraft versions (must remain Java 21 compatible).
+    srcDir('../../common/src/main/java')
+}
+
+sourceSets.test.java {
+    // Unit tests for pure-Java logic shared across all Minecraft versions.
+    srcDir('../../common/src/test/java')
+}
+
+repositories {
+}
+
+loom {
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    // Lets ServerLangTest check that every message key used in the code has an English text.
+    systemProperty 'itemmilestonelog.mainSourceDir', file('src/main/java').absolutePath
+}
+
+processResources {
+    def replaceProperties = [
+            version          : project.version,
+            mod_id           : mod_id,
+            mod_name         : mod_name,
+            mod_license      : mod_license,
+            mod_version      : mod_version,
+            minecraft_version: minecraft_version,
+            loader_version   : loader_version,
+    ]
+    inputs.properties replaceProperties
+    filesMatching('fabric.mod.json') {
+        expand replaceProperties
+    }
+}
+
+jar {
+    from('../../LICENSE') {
+        rename { "${it}_${mod_id}" }
+    }
+}
